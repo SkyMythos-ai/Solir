@@ -1,6 +1,7 @@
 package clef
 
 import (
+	"context"
 	"slices"
 
 	clefpb "github.com/SkyMythos-ai/skybot/internal/clef/pb"
@@ -21,7 +22,7 @@ func (g *Gateway) buildBootstrapCLIs(toolList []tools.ToolEntry) []*clefpb.CliRu
 	out := make([]*clefpb.CliRuntimeInfo, 0, len(orderedIDs))
 	for _, id := range orderedIDs {
 		entry := byID[id]
-		cat := tools.CatalogForCLI(id)
+		cat := tools.CatalogForCLIWithBinary(context.Background(), id, entry.BinaryPath)
 		name := entry.Name
 		if name == "" {
 			name = id

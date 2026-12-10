@@ -3,6 +3,7 @@ package maas
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -85,8 +86,8 @@ func NormalizeBaseURL(raw string) (rootURL string, v1URL string, err error) {
 	u.RawQuery = ""
 	u.Fragment = ""
 	u.Path = strings.TrimRight(u.Path, "/")
-	if strings.HasSuffix(u.Path, "/v1") {
-		u.Path = strings.TrimSuffix(u.Path, "/v1")
+	if before, ok := strings.CutSuffix(u.Path, "/v1"); ok {
+		u.Path = before
 	}
 	rootURL = strings.TrimRight(u.String(), "/")
 	v1URL = rootURL + "/v1"
@@ -96,12 +97,7 @@ func NormalizeBaseURL(raw string) (rootURL string, v1URL string, err error) {
 // IsTargetCLI reports whether id is one of the supported MaaS target CLIs.
 func IsTargetCLI(id string) bool {
 	norm := strings.TrimSpace(strings.ToLower(id))
-	for _, c := range TargetCLIs {
-		if c == norm {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(TargetCLIs, norm)
 }
 
 // IsDeepSeekModel reports whether a model ID belongs to the DeepSeek family.
@@ -111,12 +107,7 @@ func IsDeepSeekModel(id string) bool {
 
 // HasProtocol checks whether the model declares support for the given protocol constant.
 func (m MaasModel) HasProtocol(proto string) bool {
-	for _, p := range m.Protocols {
-		if p == proto {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(m.Protocols, proto)
 }
 
 // ResolvePiAPI maps a model's declared or overridden protocol to the Pi models.json `api` value.

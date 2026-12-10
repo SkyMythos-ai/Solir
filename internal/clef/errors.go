@@ -303,8 +303,7 @@ func classifyHandlerError(op clefpb.ClefOp, err error) *clefpb.RpcError {
 			opMetadata(op),
 		)
 	}
-	var remote *RemoteRPCError
-	if errors.As(err, &remote) {
+	if remote, ok := errors.AsType[*RemoteRPCError](err); ok {
 		return remoteToPBError(op, remote, err.Error())
 	}
 	if spec, ok := classifySentinelError(err); ok {

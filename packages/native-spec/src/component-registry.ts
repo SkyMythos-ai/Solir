@@ -29,6 +29,7 @@ export interface HostShellProjection {
   readonly activeSessionId: string;
   readonly activeProjectId?: string | null;
   readonly selectedCli: string;
+  readonly cliLocked?: boolean;
   readonly selectedModel?: string;
   readonly selectedEffort?: string;
   readonly composerAttachments?: readonly string[];

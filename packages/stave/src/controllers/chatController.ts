@@ -56,6 +56,7 @@ async function handleChatSend(
   ctx.store.setState({
     isStreaming: true,
     composerAttachments: [],
+    cliLockedBySession: { ...prev.cliLockedBySession, [intent.sessionId]: true },
     processedIdempotencyKeys: { ...prev.processedIdempotencyKeys, [intent.idempotencyKey]: true },
     blocksById: { ...prev.blocksById, [userBlock.id]: userBlock },
     blockIdsBySession: {

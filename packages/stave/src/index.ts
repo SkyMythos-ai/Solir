@@ -5,5 +5,6 @@ export * from "./clef/client";
 export * from "./clef/errors";
 export * from "./state/store";
 export * from "./state/sessionOverview";
+export { isSessionCliLocked, resolveModelEffortLevels } from "./controllers/cliSelection";
 export * from "./intents";
 export * from "./di/objectGraph";

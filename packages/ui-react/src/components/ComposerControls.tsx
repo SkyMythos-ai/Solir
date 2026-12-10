@@ -1,23 +1,14 @@
 import { useRef, type ChangeEvent } from "react";
-import { Cpu, Paperclip, Sparkles, X } from "lucide-react";
+import { Lock, Paperclip, Sparkles, X } from "lucide-react";
+import { isSessionCliLocked } from "@solir/stave";
 import type { CLIRuntimeInfo } from "@solir/protocol";
 import { useI18n } from "../i18n";
 import { useDispatch, useSlice } from "../primitives/StaveContext";
+import { CliBrandIcon, resolveCliDisplayName } from "./CliBrandIcon";
 import { ComposerMaasSwitch } from "./ComposerMaasSwitch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 
 const DEFAULT_VALUE = "__default__";
-
-const FALLBACK_CLI_NAMES: Readonly<Record<string, string>> = {
-  claude: "Claude Code",
-  codex: "Codex CLI",
-  dsh: "DeepSeek Harness",
-  pi: "Pi Runtime",
-  gemini: "Gemini CLI",
-  agy: "Antigravity CLI",
-  qwen: "Qwen Code",
-  auto: "Auto Router",
-};
 
 function extractBase64Payload(result: string | ArrayBuffer | null): string {
   if (typeof result !== "string") return "";
@@ -112,8 +103,9 @@ function resolveActiveEfforts(
 ): readonly string[] {
   if (!activeCli) return [];
   const activeModel = model || activeCli.defaultModel;
-  const perModel = activeCli.modelEffortLevels[activeModel];
-  if (perModel && perModel.length > 0) return perModel;
+  if (Object.hasOwn(activeCli.modelEffortLevels, activeModel)) {
+    return activeCli.modelEffortLevels[activeModel] ?? [];
+  }
   return activeCli.effortLevels;
 }
 
@@ -121,8 +113,10 @@ function resolveCliOptions(
   clis: readonly CLIRuntimeInfo[],
   selectedCli: string
 ): ReadonlyArray<{ readonly id: string; readonly name: string }> {
-  if (clis.length > 0) return clis;
-  return [{ id: selectedCli, name: FALLBACK_CLI_NAMES[selectedCli] ?? selectedCli }];
+  if (clis.length > 0) {
+    return clis.map((c) => ({ id: c.id, name: resolveCliDisplayName(c.id, c.name) }));
+  }
+  return [{ id: selectedCli, name: resolveCliDisplayName(selectedCli) }];
 }
 
 function formatDefaultLabel(defaultWord: string, value: string | undefined): string {
@@ -140,7 +134,24 @@ function CliSelect() {
   const dispatch = useDispatch();
   const clis = useSlice((s) => s.clis);
   const selectedCli = useSlice((s) => s.selectedCli);
+  const cliLocked = useSlice(isSessionCliLocked);
   const options = resolveCliOptions(clis, selectedCli);
+  const activeOption = options.find((o) => o.id === selectedCli);
+  const activeLabel = activeOption?.name ?? resolveCliDisplayName(selectedCli);
+
+  if (cliLocked) {
+    return (
+      <span
+        data-cli-locked="true"
+        aria-label={t("composer.selectRuntimeAria")}
+        className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border bg-card/65 px-2.5 text-xs font-medium text-foreground"
+      >
+        <CliBrandIcon cliId={selectedCli} className="size-3.5 shrink-0" />
+        <span>{activeLabel}</span>
+        <Lock className="size-3 text-muted-foreground" aria-hidden="true" />
+      </span>
+    );
+  }
 
   return (
     <Select
@@ -148,13 +159,15 @@ function CliSelect() {
       onValueChange={(value) => void dispatch({ kind: "nav.setCli", cli: value })}
     >
       <SelectTrigger aria-label={t("composer.selectRuntimeAria")} className="h-7 gap-1.5">
-        <Cpu className="size-3 text-primary" />
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
         {options.map((opt) => (
           <SelectItem key={opt.id} value={opt.id}>
-            {opt.name}
+            <span className="inline-flex items-center gap-1.5">
+              <CliBrandIcon cliId={opt.id} className="size-3.5 shrink-0" />
+              <span>{opt.name}</span>
+            </span>
           </SelectItem>
         ))}
       </SelectContent>
@@ -204,7 +217,11 @@ function EffortSelect({ activeCli }: { activeCli: CLIRuntimeInfo | undefined }) 
   const efforts = resolveActiveEfforts(activeCli, selectedModel);
   if (efforts.length === 0) return null;
 
-  const defaultLabel = formatDefaultLabel(t("composer.default"), activeCli?.defaultEffort);
+  let defaultEffort: string | undefined;
+  if (activeCli?.defaultEffort && efforts.includes(activeCli.defaultEffort)) {
+    defaultEffort = activeCli.defaultEffort;
+  }
+  const defaultLabel = formatDefaultLabel(t("composer.default"), defaultEffort);
   return (
     <Select
       value={selectedEffort || DEFAULT_VALUE}

@@ -3,6 +3,7 @@ package clef
 import (
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,8 +24,8 @@ type persistedProjectRecord struct {
 }
 
 type persistedGatewayState struct {
-	Projects      []persistedProjectRecord     `json:"projects,omitempty"`
-	MaasProviders []*maas.MaasProvider         `json:"maasProviders,omitempty"`
+	Projects      []persistedProjectRecord         `json:"projects,omitempty"`
+	MaasProviders []*maas.MaasProvider             `json:"maasProviders,omitempty"`
 	MaasRouting   map[string]maas.CLIRoutingConfig `json:"maasRouting,omitempty"`
 }
 
@@ -92,9 +93,7 @@ func (g *Gateway) applyLoadedGatewayState(st persistedGatewayState) {
 			g.maasProviders[prov.ID] = prov
 		}
 	}
-	for k, v := range st.MaasRouting {
-		g.maasRouting[k] = v
-	}
+	maps.Copy(g.maasRouting, st.MaasRouting)
 }
 
 func (g *Gateway) savePersistedState() {
@@ -136,13 +135,9 @@ func (g *Gateway) snapshotPersistPayload() (persistedGatewayState, map[string]st
 		provs = append(provs, pr)
 	}
 	routing := make(map[string]maas.CLIRoutingConfig, len(g.maasRouting))
-	for k, v := range g.maasRouting {
-		routing[k] = v
-	}
+	maps.Copy(routing, g.maasRouting)
 	keys := make(map[string]string, len(g.maasAPIKeys))
-	for k, v := range g.maasAPIKeys {
-		keys[k] = v
-	}
+	maps.Copy(keys, g.maasAPIKeys)
 	return persistedGatewayState{Projects: projs, MaasProviders: provs, MaasRouting: routing}, keys
 }
 

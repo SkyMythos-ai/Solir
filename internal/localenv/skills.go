@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -171,7 +172,7 @@ func trimFrontmatterValue(line, prefix string) (string, bool) {
 
 func extractSkillRules(raw, dir string) []string {
 	var rules []string
-	for _, line := range strings.Split(raw, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
 		t := strings.TrimSpace(line)
 		if strings.HasPrefix(t, "- ") || strings.HasPrefix(t, "* ") {
 			item := strings.TrimSpace(t[2:])
@@ -214,10 +215,5 @@ func shortCode(name string) string {
 }
 
 func containsStr(slice []string, target string) bool {
-	for _, s := range slice {
-		if s == target {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(slice, target)
 }

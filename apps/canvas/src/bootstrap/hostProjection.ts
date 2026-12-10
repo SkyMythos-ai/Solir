@@ -1,5 +1,5 @@
 import type { HostShellProjection } from "@solir/native-spec";
-import { deriveSessionOverview, type StaveState } from "@solir/stave";
+import { deriveSessionOverview, isSessionCliLocked, type StaveState } from "@solir/stave";
 
 function buildCatalogProjection(state: StaveState) {
   const overview = deriveSessionOverview(state);
@@ -62,6 +62,7 @@ export function buildHostProjection(state: StaveState): HostShellProjection {
     activeSessionId: state.activeSessionId,
     activeProjectId: state.activeProjectId,
     selectedCli: state.selectedCli,
+    cliLocked: isSessionCliLocked(state),
     selectedModel: state.selectedModel,
     selectedEffort: state.selectedEffort,
     composerAttachments: [...state.composerAttachments],

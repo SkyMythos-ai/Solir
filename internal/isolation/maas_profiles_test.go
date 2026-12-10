@@ -79,9 +79,9 @@ func TestPrepareCLIMaaSBinding_ZeroIntrusionAndSecrets(t *testing.T) {
 		case "pi":
 			var parsed struct {
 				Providers map[string]struct {
-					APIKey string `json:"apiKey"`
+					APIKey  string `json:"apiKey"`
 					BaseURL string `json:"baseUrl"`
-					Models []struct {
+					Models  []struct {
 						ID      string `json:"id"`
 						API     string `json:"api"`
 						BaseURL string `json:"baseUrl"`

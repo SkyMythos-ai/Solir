@@ -88,6 +88,7 @@ export interface StaveState {
   readonly blocksById: Readonly<Record<string, StreamBlock>>;
   readonly lastSeqBySession: Readonly<Record<string, number>>;
   readonly processedIdempotencyKeys: Readonly<Record<string, true>>;
+  readonly cliLockedBySession: Readonly<Record<string, true>>;
   readonly approvalsById: Readonly<Record<string, AuthoritativeApprovalRecord>>;
   readonly threadsBySession: Readonly<Record<string, readonly SessionThreadSummary[]>>;
   readonly sideChatBlocks: readonly StreamBlock[];

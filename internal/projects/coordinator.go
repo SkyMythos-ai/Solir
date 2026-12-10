@@ -16,6 +16,7 @@ import (
 	"syscall"
 
 	"github.com/SkyMythos-ai/skybot/internal/piruntime"
+	"github.com/SkyMythos-ai/skybot/internal/tools"
 )
 
 // ErrCoordinatorUnavailable indicates neither a local Agent CLI nor a configured Pi runtime is available.
@@ -413,11 +414,12 @@ func buildCodexCLIArgs(req validatedCoordinatorTurnRequest, sysPrompt, skybotBin
 func buildAgyCLIArgs(req validatedCoordinatorTurnRequest, sysPrompt string) []string {
 	combined := sysPrompt + "\n\n" + req.prompt
 	args := []string{"-p", combined, "--output-format", "stream-json"}
-	if req.model != "" {
-		args = append(args, "--model", req.model)
+	wireModel, wireEffort := tools.ResolveAgyModelVariant(req.model, req.effort)
+	if wireModel != "" {
+		args = append(args, "--model", wireModel)
 	}
-	if req.effort != "" {
-		args = append(args, "--effort", req.effort)
+	if wireEffort != "" {
+		args = append(args, "--effort", wireEffort)
 	}
 	if req.resumeSessionID != "" {
 		args = append(args, "--conversation", req.resumeSessionID)
@@ -681,8 +683,8 @@ func handleCodexToolEvent(evType string, item coordinatorStreamItem, cb Coordina
 func unwrapShellCommand(cmd string) string {
 	trimmed := strings.TrimSpace(cmd)
 	for _, prefix := range []string{"/bin/zsh -lc ", "/bin/bash -lc ", "/bin/sh -c ", "zsh -lc ", "bash -lc ", "sh -c "} {
-		if strings.HasPrefix(trimmed, prefix) {
-			trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, prefix))
+		if after, ok := strings.CutPrefix(trimmed, prefix); ok {
+			trimmed = strings.TrimSpace(after)
 			break
 		}
 	}

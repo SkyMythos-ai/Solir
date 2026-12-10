@@ -88,6 +88,7 @@ export function createInitialState(capabilities: Capabilities): StaveState {
     blocksById: {},
     lastSeqBySession: {},
     processedIdempotencyKeys: {},
+    cliLockedBySession: {},
     approvalsById: {},
     threadsBySession: {},
     sideChatBlocks: [],

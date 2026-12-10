@@ -135,6 +135,7 @@ struct SolirHostProjection: Codable, Equatable, Sendable {
     var activeSessionId: String = ""
     var activeProjectId: String? = nil
     var selectedCli: String = "claude"
+    var cliLocked: Bool? = nil
     var selectedModel: String = ""
     var selectedEffort: String = ""
     var composerAttachments: [String] = []

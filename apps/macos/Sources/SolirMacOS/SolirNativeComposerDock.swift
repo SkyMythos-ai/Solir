@@ -193,12 +193,23 @@ struct SolirNativeComposerDock: View {
         return activeDefaultModel
     }
 
+    private var isCliLocked: Bool {
+        registry.projection.cliLocked ?? false
+    }
+
     private var activeEffortLevels: [String] {
         guard let cli = activeCLI else { return [] }
-        if let perModel = cli.modelEffortLevels[activeModelDisplayLabel], !perModel.isEmpty {
+        if let perModel = cli.modelEffortLevels[activeModelDisplayLabel] {
             return perModel
         }
         return cli.effortLevels
+    }
+
+    private var activeDefaultEffort: String {
+        guard let def = activeCLI?.defaultEffort, !def.isEmpty, activeEffortLevels.contains(def) else {
+            return ""
+        }
+        return def
     }
 
     private var activeEffortDisplayLabel: String {
@@ -206,8 +217,8 @@ struct SolirNativeComposerDock: View {
         if !sel.isEmpty && activeEffortLevels.contains(sel) {
             return SolirL10n.effortTick(sel, isZh: registry.isZh)
         }
-        if let def = activeCLI?.defaultEffort, !def.isEmpty {
-            return SolirL10n.effortTick(def, isZh: registry.isZh)
+        if !activeDefaultEffort.isEmpty {
+            return SolirL10n.effortTick(activeDefaultEffort, isZh: registry.isZh)
         }
         return registry.t("default", "默认")
     }
@@ -981,41 +992,70 @@ struct SolirNativeComposerDock: View {
             }
 
         return VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(registry.t("Execution Engine (CLI)", "执行引擎 (CLI)"))
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
+            if isCliLocked {
+                HStack(spacing: 8) {
+                    Image(nsImage: BrandIconRenderer.cliIcon(
+                        for: registry.projection.selectedCli,
+                        size: 14,
+                        isDark: isDarkNow
+                    ))
+                    .interpolation(.high)
+                    .frame(width: 14, height: 14)
 
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 82), spacing: 6)], spacing: 6) {
-                    ForEach(engines, id: \.id) { eng in
-                        let isSelected = eng.id == registry.projection.selectedCli
-                        Button {
-                            registry.dispatchIntent(["kind": "nav.setCli", "cli": eng.id])
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(nsImage: BrandIconRenderer.cliIcon(
-                                    for: eng.id,
-                                    size: 13,
-                                    isDark: isSelected ? !isDarkNow : isDarkNow
-                                ))
-                                .interpolation(.high)
-                                .frame(width: 13, height: 13)
-                                Text(eng.name)
-                                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                                    .lineLimit(1)
-                                Circle()
-                                    .fill(eng.found ? Color.green : Color.secondary.opacity(0.35))
-                                    .frame(width: 4.5, height: 4.5)
+                    Text(activeCLI?.name ?? activeEngineShortLabel)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+
+                    Spacer()
+
+                    HStack(spacing: 4) {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text(registry.t("Session Locked", "会话已锁定"))
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.primary.opacity(0.06), in: Capsule())
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(registry.t("Execution Engine (CLI)", "执行引擎 (CLI)"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 82), spacing: 6)], spacing: 6) {
+                        ForEach(engines, id: \.id) { eng in
+                            let isSelected = eng.id == registry.projection.selectedCli
+                            Button {
+                                registry.dispatchIntent(["kind": "nav.setCli", "cli": eng.id])
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(nsImage: BrandIconRenderer.cliIcon(
+                                        for: eng.id,
+                                        size: 13,
+                                        isDark: isSelected ? !isDarkNow : isDarkNow
+                                    ))
+                                    .interpolation(.high)
+                                    .frame(width: 13, height: 13)
+                                    Text(eng.name)
+                                        .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                                        .lineLimit(1)
+                                    Circle()
+                                        .fill(eng.found ? Color.green : Color.secondary.opacity(0.35))
+                                        .frame(width: 4.5, height: 4.5)
+                                }
+                                .foregroundStyle(isSelected ? sendActiveFg : .primary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .background(
+                                    isSelected ? sendActiveBg : Color.primary.opacity(0.05),
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                )
                             }
-                            .foregroundStyle(isSelected ? sendActiveFg : .primary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                            .background(
-                                isSelected ? sendActiveBg : Color.primary.opacity(0.05),
-                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            )
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -1025,7 +1065,7 @@ struct SolirNativeComposerDock: View {
                 SolirAnimatedEffortSlider(
                     levels: activeEffortLevels,
                     selectedEffort: registry.projection.selectedEffort,
-                    defaultEffort: activeCLI?.defaultEffort ?? "",
+                    defaultEffort: activeDefaultEffort,
                     modelName: activeModelDisplayLabel,
                     isDark: isDarkNow,
                     isZh: registry.isZh,

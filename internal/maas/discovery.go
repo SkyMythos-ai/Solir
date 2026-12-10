@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"sort"
 	"strings"
@@ -250,9 +251,7 @@ func toMaasModel(id string, item rawModelItem, protocols []string) MaasModel {
 	var caps map[string]bool
 	if len(item.Capabilities) > 0 {
 		caps = make(map[string]bool, len(item.Capabilities))
-		for k, v := range item.Capabilities {
-			caps[k] = v
-		}
+		maps.Copy(caps, item.Capabilities)
 	}
 	ctxWindow := firstPositiveInt(item.ContextWindow, item.ContextLength, item.MaxContextLength)
 	maxOut := firstPositiveInt(item.MaxOutputTokens, item.MaxTokens)

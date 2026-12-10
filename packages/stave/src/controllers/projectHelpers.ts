@@ -9,6 +9,7 @@ import {
 } from "@solir/protocol";
 import { mapSessionThread } from "../clef/catalogMappers";
 import type { ParsedIntentByKind } from "../intents";
+import { resolveCliSelection } from "./cliSelection";
 import { runWithErrorToast, type ControllerContext } from "./types";
 
 function appendDraftDirList(existing: readonly string[], dir: string): readonly string[] {
@@ -68,10 +69,16 @@ export async function selectProject(
   ctx: ControllerContext,
   intent: ParsedIntentByKind<"project.select">
 ): Promise<void> {
-  ctx.store.setState({ activeProjectId: intent.projectId });
+  const prev = ctx.store.getState();
+  const targetProject = prev.projects.find((p) => p.id === intent.projectId);
+  const cliPatch = resolveCliSelection(prev.clis, targetProject?.coordinatorCli);
+  ctx.store.setState({
+    activeProjectId: intent.projectId,
+    ...cliPatch,
+  });
   if (!intent.projectId) return;
   const projectId = intent.projectId;
-  const sessionId = ctx.store.getState().activeSessionId;
+  const sessionId = prev.activeSessionId;
 
   await runWithErrorToast(ctx, "Failed to load project workspace", async () => {
     const [diffRes, filesRes, threadsRes] = await Promise.all([

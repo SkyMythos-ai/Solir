@@ -1,8 +1,10 @@
 // New Workspace Project Modal — backed by @radix-ui/react-dialog + @radix-ui/react-select
 import { useState, type FormEvent, type KeyboardEvent } from "react";
 import { Folder, FolderOpen, Plus, X } from "lucide-react";
+import type { CLIRuntimeInfo } from "@solir/protocol";
 import { useI18n } from "../../i18n";
 import { useDispatch, useSlice } from "../../primitives/StaveContext";
+import { CliBrandIcon, resolveCliDisplayName } from "../CliBrandIcon";
 import {
   Dialog,
   DialogContent,
@@ -119,6 +121,32 @@ function ProjectDirectoriesField() {
   );
 }
 
+const DEFAULT_PROJECT_CLI_IDS = ["claude", "codex", "agy", "gemini", "qwen", "pi", "auto"] as const;
+
+export interface ProjectCliOption {
+  readonly id: string;
+  readonly name: string;
+}
+
+export function resolveProjectCliOptions(
+  clis: readonly CLIRuntimeInfo[]
+): readonly ProjectCliOption[] {
+  if (clis.length === 0) {
+    return DEFAULT_PROJECT_CLI_IDS.map((id) => ({ id, name: resolveCliDisplayName(id) }));
+  }
+  const enabled = clis.filter((c) => c.enabled);
+  if (enabled.length === 0) {
+    return DEFAULT_PROJECT_CLI_IDS.map((id) => ({ id, name: resolveCliDisplayName(id) }));
+  }
+  const options = enabled.map((c) => ({
+    id: c.id,
+    name: resolveCliDisplayName(c.id, c.name),
+  }));
+  const hasAuto = options.some((opt) => opt.id === "auto");
+  if (hasAuto) return options;
+  return [...options, { id: "auto", name: resolveCliDisplayName("auto") }];
+}
+
 export function NewProjectDialog() {
   const dispatch = useDispatch();
   const { t } = useI18n();
@@ -126,7 +154,9 @@ export function NewProjectDialog() {
   const name = useSlice((s) => s.newProjectName);
   const dir = useSlice((s) => s.newProjectDir);
   const dirs = useSlice((s) => s.newProjectDirs);
+  const clis = useSlice((s) => s.clis);
   const [cli, setCli] = useState("claude");
+  const cliOptions = resolveProjectCliOptions(clis);
 
   const finalDirs = collectPendingDirs(dirs, dir);
   const canSubmit = name.trim().length > 0 && finalDirs.length > 0;
@@ -177,10 +207,14 @@ export function NewProjectDialog() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="claude">Claude Code</SelectItem>
-                <SelectItem value="codex">Codex CLI</SelectItem>
-                <SelectItem value="gemini">Gemini CLI</SelectItem>
-                <SelectItem value="auto">Auto Router</SelectItem>
+                {cliOptions.map((opt) => (
+                  <SelectItem key={opt.id} value={opt.id}>
+                    <span className="inline-flex items-center gap-2">
+                      <CliBrandIcon cliId={opt.id} className="size-3.5 shrink-0" />
+                      <span>{opt.name}</span>
+                    </span>
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>

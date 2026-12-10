@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -298,6 +299,18 @@ func TestBuildCoordinatorCLIArgsIncludesModelAndEffort(t *testing.T) {
 	}), "sys")
 	if !containsPair(agyArgs, "--model", "gemini-pro-orchestrator") || !containsPair(agyArgs, "--effort", "xhigh") {
 		t.Fatalf("expected agy model and effort flags, got %v", agyArgs)
+	}
+
+	agyVariantArgs := buildCoordinatorCLIArgs("agy", mustParse(CoordinatorTurnRequest{
+		Model:  "gemini-4-neon",
+		Effort: "xhigh",
+		Prompt: "optimize kernel",
+	}), "sys")
+	if !containsPair(agyVariantArgs, "--model", "gemini-4-neon-xhigh") {
+		t.Fatalf("expected agy variant model gemini-4-neon-xhigh, got %v", agyVariantArgs)
+	}
+	if slices.Contains(agyVariantArgs, "--effort") {
+		t.Fatalf("did not expect duplicate --effort flag for suffixed agy variant, got %v", agyVariantArgs)
 	}
 
 	claudeArgs := buildCoordinatorCLIArgs("claude", mustParse(CoordinatorTurnRequest{

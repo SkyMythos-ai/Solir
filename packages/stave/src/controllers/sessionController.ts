@@ -12,10 +12,16 @@ import {
   SyncTopic,
   TurnEventSchema,
 } from "@solir/protocol";
-import { parseBootstrapState, resolveActiveSessionId } from "../clef/bootstrapMapper";
+import {
+  parseBootstrapState,
+  resolveActiveSessionId,
+  type ParsedBootstrapState,
+} from "../clef/bootstrapMapper";
 import { mapProject, mapSession } from "../clef/mappers";
 import type { ParsedIntentRegistry } from "../intents";
+import type { StaveState } from "../state/store";
 import { deleteProject, setProjectArchived, setSessionArchived } from "./archiveHelpers";
+import { resolveCliSelection, type CliSelectionPatch } from "./cliSelection";
 import {
   addProjectDraftDir,
   pickProjectDirectory,
@@ -44,6 +50,23 @@ type SessionHandlers = Pick<
   | "project.delete"
 >;
 
+function resolveBootstrapCliPatch(
+  parsed: ParsedBootstrapState,
+  current: StaveState
+): Partial<CliSelectionPatch> {
+  const activeProject = parsed.projects.find((p) => p.id === current.activeProjectId);
+  if (activeProject?.coordinatorCli) {
+    return resolveCliSelection(parsed.clis, activeProject.coordinatorCli) ?? {};
+  }
+  if (parsed.clis.length === 0) return {};
+  const hasCurrent = parsed.clis.some((c) => c.id === current.selectedCli);
+  let targetCli = parsed.clis[0]?.id;
+  if (hasCurrent) {
+    targetCli = current.selectedCli;
+  }
+  return resolveCliSelection(parsed.clis, targetCli) ?? {};
+}
+
 async function runBootstrap(ctx: ControllerContext): Promise<void> {
   await runWithErrorToast(ctx, "Failed to connect to local daemon", async () => {
     const boot = await ctx.clef.call({
@@ -54,13 +77,12 @@ async function runBootstrap(ctx: ControllerContext): Promise<void> {
     });
     const parsed = parseBootstrapState(boot);
     const current = ctx.store.getState();
-    const matchedCli = parsed.clis.find((c) => c.id === current.selectedCli) ?? parsed.clis[0];
+    const cliPatch = resolveBootstrapCliPatch(parsed, current);
     ctx.store.setState({
       connected: true,
       runtimeMode: "live",
       ...parsed,
-      selectedModel: matchedCli?.defaultModel || current.selectedModel,
-      selectedEffort: matchedCli?.defaultEffort || current.selectedEffort,
+      ...cliPatch,
       activeSessionId: resolveActiveSessionId(parsed.sessions, current.activeSessionId),
     });
     await ctx.clef.sendSyncHello(
@@ -105,9 +127,11 @@ async function runCreateProject(
       })
     );
     const prev = ctx.store.getState();
+    const cliPatch = resolveCliSelection(prev.clis, created.coordinatorCli);
     ctx.store.setState({
       projects: [created, ...prev.projects.filter((p) => p.id !== created.id)],
       activeProjectId: created.id,
+      ...cliPatch,
       newProjectDialogOpen: false,
       newProjectName: "",
       newProjectDir: "",
@@ -117,40 +141,69 @@ async function runCreateProject(
   });
 }
 
+function nextSessionLocks(
+  locks: Readonly<Record<string, true>>,
+  sessionId: string,
+  shouldLock: boolean
+): Readonly<Record<string, true>> {
+  if (!shouldLock) return locks;
+  return { ...locks, [sessionId]: true };
+}
+
+async function runCreateSession(
+  ctx: ControllerContext,
+  intent: Parameters<SessionHandlers["session.create"]>[0]
+): Promise<void> {
+  await runWithErrorToast(ctx, "Failed to create session", async () => {
+    const prev = ctx.store.getState();
+    const projectId = intent.projectId ?? prev.activeProjectId ?? "";
+    const targetProject = prev.projects.find((p) => p.id === projectId);
+    const projectPatch = resolveCliSelection(prev.clis, targetProject?.coordinatorCli);
+    const toolId = intent.cli ?? projectPatch?.selectedCli ?? prev.selectedCli;
+    const created = mapSession(
+      await ctx.clef.call({
+        op: ClefOp.SESSION_CREATE,
+        reqSchema: CreateSessionRequestSchema,
+        reqInit: {
+          title: intent.title,
+          projectId,
+          toolId,
+        },
+        resSchema: SessionSchema,
+      })
+    );
+    const createdPatch = resolveCliSelection(prev.clis, created.cli);
+    const nextLocks = nextSessionLocks(prev.cliLockedBySession, created.id, Boolean(intent.cli));
+    ctx.store.setState({
+      sessions: [created, ...prev.sessions.filter((s) => s.id !== created.id)],
+      activeSessionId: created.id,
+      ...createdPatch,
+      cliLockedBySession: nextLocks,
+      activeTab: "chat",
+      mobileDrawerOpen: false,
+      blockIdsBySession: { ...prev.blockIdsBySession, [created.id]: [] },
+    });
+    ctx.showToast(`Created session "${created.title}"`);
+  });
+}
+
 export function createSessionHandlers(ctx: ControllerContext): SessionHandlers {
   return {
     "session.bootstrap": () => runBootstrap(ctx),
     "session.select": (intent) => {
+      const prev = ctx.store.getState();
+      const targetSession = prev.sessions.find((s) => s.id === intent.sessionId);
+      const cliPatch = resolveCliSelection(prev.clis, targetSession?.cli);
+      const nextProjectId = targetSession?.projectId ?? prev.activeProjectId;
       ctx.store.setState({
         activeSessionId: intent.sessionId,
+        activeProjectId: nextProjectId,
+        ...cliPatch,
         activeTab: "chat",
         mobileDrawerOpen: false,
       });
     },
-    "session.create": (intent) =>
-      runWithErrorToast(ctx, "Failed to create session", async () => {
-        const prev = ctx.store.getState();
-        const created = mapSession(
-          await ctx.clef.call({
-            op: ClefOp.SESSION_CREATE,
-            reqSchema: CreateSessionRequestSchema,
-            reqInit: {
-              title: intent.title,
-              projectId: intent.projectId ?? prev.activeProjectId ?? "",
-              toolId: intent.cli ?? prev.selectedCli,
-            },
-            resSchema: SessionSchema,
-          })
-        );
-        ctx.store.setState({
-          sessions: [created, ...prev.sessions.filter((s) => s.id !== created.id)],
-          activeSessionId: created.id,
-          activeTab: "chat",
-          mobileDrawerOpen: false,
-          blockIdsBySession: { ...prev.blockIdsBySession, [created.id]: [] },
-        });
-        ctx.showToast(`Created session "${created.title}"`);
-      }),
+    "session.create": (intent) => runCreateSession(ctx, intent),
     "session.delete": (intent) =>
       runWithErrorToast(ctx, "Failed to remove session", async () => {
         await ctx.clef.call({

@@ -135,7 +135,7 @@ func scanCodexMCPFile(path string, byName map[string]*DiscoveredMCPServer) {
 		}
 		currentName, currentCmd, currentURL = "", "", ""
 	}
-	for _, line := range strings.Split(string(raw), "\n") {
+	for line := range strings.SplitSeq(string(raw), "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue

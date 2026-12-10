@@ -1,6 +1,7 @@
 import { LOCALE_STORAGE_KEY, resolveLocale } from "@solir/i18n";
 import { ClefOp, LocaleSettingsSchema } from "@solir/protocol";
 import type { ParsedIntentByKind, ParsedIntentRegistry } from "../intents";
+import { isSessionCliLocked, resolveCliSelection, resolveEffortForModel } from "./cliSelection";
 import type { ControllerContext } from "./types";
 
 function applySetLocale(ctx: ControllerContext, intent: ParsedIntentByKind<"ui.setLocale">): void {
@@ -52,6 +53,31 @@ type UIHandlers = Pick<
   | "cache.evict"
 >;
 
+function withLockedSession(
+  locks: Readonly<Record<string, true>>,
+  sessionId: string
+): Readonly<Record<string, true>> {
+  if (!sessionId) return locks;
+  return { ...locks, [sessionId]: true };
+}
+
+function handleSetCli(ctx: ControllerContext, cli: string): void {
+  const state = ctx.store.getState();
+  if (isSessionCliLocked(state)) return;
+  const patch = resolveCliSelection(state.clis, cli);
+  if (!patch) return;
+  const nextLocks = withLockedSession(state.cliLockedBySession, state.activeSessionId);
+  ctx.store.setState({ ...patch, cliLockedBySession: nextLocks });
+  ctx.showToast(`Coordinator switched to ${patch.selectedCli}`);
+}
+
+function handleSetModel(ctx: ControllerContext, model: string): void {
+  const state = ctx.store.getState();
+  const cliEntry = state.clis.find((c) => c.id === state.selectedCli);
+  const nextEffort = resolveEffortForModel(cliEntry, model, state.selectedEffort);
+  ctx.store.setState({ selectedModel: model, selectedEffort: nextEffort });
+}
+
 export function createUIHandlers(ctx: ControllerContext, clearToastTimer: () => void): UIHandlers {
   return {
     "nav.setTab": (intent) =>
@@ -67,16 +93,8 @@ export function createUIHandlers(ctx: ControllerContext, clearToastTimer: () => 
         settingsSection: intent.section,
       }),
     "nav.setSearch": (intent) => ctx.store.setState({ searchQuery: intent.query }),
-    "nav.setCli": (intent) => {
-      const cliEntry = ctx.store.getState().clis.find((c) => c.id === intent.cli);
-      ctx.store.setState((s) => ({
-        selectedCli: intent.cli,
-        selectedModel: cliEntry?.defaultModel || s.selectedModel,
-        selectedEffort: cliEntry?.defaultEffort || s.selectedEffort,
-      }));
-      ctx.showToast(`Coordinator switched to ${intent.cli}`);
-    },
-    "nav.setModel": (intent) => ctx.store.setState({ selectedModel: intent.model }),
+    "nav.setCli": (intent) => handleSetCli(ctx, intent.cli),
+    "nav.setModel": (intent) => handleSetModel(ctx, intent.model),
     "nav.setEffort": (intent) => ctx.store.setState({ selectedEffort: intent.effort }),
     "ui.toggleSidebar": () =>
       ctx.store.setState((s) => ({ sidebarOpenDesktop: !s.sidebarOpenDesktop })),
