@@ -1,0 +1,141 @@
+syntax = "proto3";
+
+package solir.clef.v1;
+
+import "solir/clef/v1/approvals.proto";
+
+option go_package = "github.com/SkyMythos-ai/skybot/internal/clef/pb;clefpb";
+
+enum StreamBlockKind {
+  STREAM_BLOCK_KIND_UNSPECIFIED = 0;
+  STREAM_BLOCK_KIND_TEXT = 1;
+  STREAM_BLOCK_KIND_THINKING = 2;
+  STREAM_BLOCK_KIND_TOOL_CALL = 3;
+  STREAM_BLOCK_KIND_DIFF = 4;
+  STREAM_BLOCK_KIND_APPROVAL = 5;
+  STREAM_BLOCK_KIND_ARTIFACT = 6;
+  STREAM_BLOCK_KIND_NOTICE = 7;
+}
+
+enum StreamBlockRole {
+  STREAM_BLOCK_ROLE_UNSPECIFIED = 0;
+  STREAM_BLOCK_ROLE_USER = 1;
+  STREAM_BLOCK_ROLE_ASSISTANT = 2;
+  STREAM_BLOCK_ROLE_SYSTEM = 3;
+}
+
+message StreamBlockMeta {
+  string command = 1;
+  int64 duration_ms = 2;
+  string file_path = 3;
+  int32 added = 4;
+  int32 deleted = 5;
+  string approval_id = 6;
+  string impact_scope = 7;
+  string channel = 8;
+  ApprovalStatus status = 9;
+  string attachment_uri = 10;
+  bool is_error = 11;
+  string model = 12;
+}
+
+message StreamBlock {
+  string id = 1;
+  string session_id = 2;
+  StreamBlockRole role = 3;
+  StreamBlockKind kind = 4;
+  string title = 5;
+  string content = 6;
+  string tool_id = 7;
+  bool streaming = 8;
+  bool collapsed = 9;
+  StreamBlockMeta meta = 10;
+  string created_at = 11;
+}
+
+message Session {
+  string id = 1;
+  string title = 2;
+  string project_id = 3;
+  string worktree_path = 4;
+  string branch = 5;
+  string agent_profile_id = 6;
+  string sandbox_profile_id = 7;
+  string parent_session_id = 8;
+  string tool_id = 9;
+  PermissionMode permission_mode = 10;
+  int64 epoch = 11;
+  int64 last_seq = 12;
+  int32 event_count = 13;
+  bool pending_approval = 14;
+  string updated_at = 15;
+  bool archived = 16;
+}
+
+message CreateSessionRequest {
+  string title = 1;
+  string project_id = 2;
+  string tool_id = 3;
+  string agent_profile_id = 4;
+  string sandbox_profile_id = 5;
+  string parent_session_id = 6;
+  bool use_worktree = 7;
+}
+
+message DeleteSessionRequest {
+  string session_id = 1;
+}
+
+message SetSessionArchivedRequest {
+  string session_id = 1;
+  bool archived = 2;
+}
+
+message UploadAttachmentRequest {
+  string session_id = 1;
+  string filename = 2;
+  bytes content = 3;
+}
+
+message UploadAttachmentResponse {
+  string path = 1;
+}
+
+message SendPromptRequest {
+  string session_id = 1;
+  string prompt = 2;
+  string tool_id = 3;
+  string idempotency_key = 4;
+  string model = 5;
+  string effort = 6;
+  repeated string attachments = 7;
+  repeated string mounted_skills = 8;
+  repeated string mounted_mcps = 9;
+  string project_id = 10;
+}
+
+message SendPromptResponse {
+  string run_id = 1;
+  int64 user_event_seq = 2;
+}
+
+message StopSessionRequest {
+  string session_id = 1;
+}
+
+message ForkSessionRequest {
+  string session_id = 1;
+  bool new_worktree = 2;
+}
+
+message ItemDelta {
+  string session_id = 1;
+  string block_id = 2;
+  string delta = 3;
+}
+
+message TurnEvent {
+  string session_id = 1;
+  string run_id = 2;
+  string error = 3;
+}

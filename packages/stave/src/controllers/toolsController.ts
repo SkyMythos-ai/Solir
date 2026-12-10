@@ -1,0 +1,100 @@
+import {
+  ClefOp,
+  InstallMethodKind as PbInstallKind,
+  InstallToolRequestSchema,
+  ListToolsResponseSchema,
+  PermissionMode as PbPermissionMode,
+  ScanToolsRequestSchema,
+  SetPermissionModeRequestSchema,
+  SetToolPathRequestSchema,
+  UpgradeToolRequestSchema,
+  type PermissionModeName,
+  type ToolInstallOption,
+} from "@solir/protocol";
+import { mapToolEntry } from "../clef/mappers";
+import type { ParsedIntentRegistry } from "../intents";
+import { runWithErrorToast, type ControllerContext } from "./types";
+
+type ToolsHandlers = Pick<
+  ParsedIntentRegistry,
+  "tools.scan" | "tools.setPath" | "tools.install" | "tools.upgrade" | "settings.setPermissionMode"
+>;
+
+const INSTALL_METHOD_PB: Readonly<Record<ToolInstallOption["kind"], PbInstallKind>> = {
+  official_binary: PbInstallKind.OFFICIAL_BINARY,
+  mise: PbInstallKind.MISE,
+  homebrew: PbInstallKind.HOMEBREW,
+  npm: PbInstallKind.NPM,
+  cargo: PbInstallKind.CARGO,
+};
+
+const PERMISSION_MODE_PB: Readonly<Record<PermissionModeName, PbPermissionMode>> = {
+  strict: PbPermissionMode.STRICT,
+  standard: PbPermissionMode.STANDARD,
+  auto: PbPermissionMode.AUTO,
+};
+
+function toPbInstallMethod(method: ToolInstallOption["kind"] | undefined): PbInstallKind {
+  if (!method) return PbInstallKind.UNSPECIFIED;
+  return INSTALL_METHOD_PB[method];
+}
+
+export function createToolsHandlers(ctx: ControllerContext): ToolsHandlers {
+  return {
+    "tools.scan": (intent) =>
+      runWithErrorToast(ctx, "Failed to scan tools", async () => {
+        const res = await ctx.clef.call({
+          op: ClefOp.TOOLS_SCAN,
+          reqSchema: ScanToolsRequestSchema,
+          reqInit: { includeAuthCheck: intent.includeAuthCheck },
+          resSchema: ListToolsResponseSchema,
+        });
+        ctx.store.setState({ tools: res.tools.map(mapToolEntry), miseDetected: res.miseDetected });
+      }),
+    "tools.setPath": (intent) =>
+      runWithErrorToast(ctx, "Failed to set tool path", async () => {
+        const res = await ctx.clef.call({
+          op: ClefOp.TOOLS_SET_PATH,
+          reqSchema: SetToolPathRequestSchema,
+          reqInit: { toolId: intent.toolId, customPath: intent.customPath },
+          resSchema: ListToolsResponseSchema,
+        });
+        ctx.store.setState({ tools: res.tools.map(mapToolEntry) });
+      }),
+    "tools.install": (intent) =>
+      runWithErrorToast(ctx, "Failed to install tool", async () => {
+        const res = await ctx.clef.call({
+          op: ClefOp.TOOLS_INSTALL,
+          reqSchema: InstallToolRequestSchema,
+          reqInit: {
+            toolId: intent.toolId,
+            method: toPbInstallMethod(intent.method),
+          },
+          resSchema: ListToolsResponseSchema,
+        });
+        ctx.store.setState({ tools: res.tools.map(mapToolEntry) });
+        ctx.showToast(`Installed ${intent.toolId}`);
+      }),
+    "tools.upgrade": (intent) =>
+      runWithErrorToast(ctx, "Failed to upgrade tool", async () => {
+        const res = await ctx.clef.call({
+          op: ClefOp.TOOLS_UPGRADE,
+          reqSchema: UpgradeToolRequestSchema,
+          reqInit: { toolId: intent.toolId },
+          resSchema: ListToolsResponseSchema,
+        });
+        ctx.store.setState({ tools: res.tools.map(mapToolEntry) });
+        ctx.showToast(`Upgraded ${intent.toolId}`);
+      }),
+    "settings.setPermissionMode": (intent) =>
+      runWithErrorToast(ctx, "Failed to update permission mode", async () => {
+        await ctx.clef.call({
+          op: ClefOp.SETTINGS_SET_PERMISSION_MODE,
+          reqSchema: SetPermissionModeRequestSchema,
+          reqInit: { mode: PERMISSION_MODE_PB[intent.mode] },
+          resSchema: SetPermissionModeRequestSchema,
+        });
+        ctx.store.setState({ permissionMode: intent.mode });
+      }),
+  };
+}

@@ -1,0 +1,205 @@
+// @solir/stave Intents — Exhaustive Compile-Time AppIntent Union (INV-04, INV-05, INV-09)
+import type { JsonObject } from "../types/json";
+import type { PrimaryTab, SettingsSection, WorkbenchTab } from "../state/store";
+import type { MaasAppIntent } from "./maasTypes";
+import type { ThemePreference, ViewportClass } from "@solir/native-spec";
+import type { LocalePreference } from "@solir/i18n";
+import type {
+  GrantScopeName,
+  PathAccessName,
+  PermissionModeName,
+  ToolInstallOption,
+} from "@solir/protocol";
+
+export type AppIntent =
+  | ({ readonly kind: "session.bootstrap" } & JsonObject)
+  | ({ readonly kind: "session.select"; readonly sessionId: string } & JsonObject)
+  | ({
+      readonly kind: "session.create";
+      readonly title?: string;
+      readonly cli?: string;
+      readonly projectId?: string;
+    } & JsonObject)
+  | ({ readonly kind: "session.delete"; readonly sessionId: string } & JsonObject)
+  | ({
+      readonly kind: "session.setArchived";
+      readonly sessionId: string;
+      readonly archived: boolean;
+    } & JsonObject)
+  | ({ readonly kind: "session.stop"; readonly sessionId: string } & JsonObject)
+  | ({
+      readonly kind: "session.fork";
+      readonly sessionId: string;
+      readonly newWorktree?: boolean;
+    } & JsonObject)
+  | ({
+      readonly kind: "chat.send";
+      readonly sessionId: string;
+      readonly prompt: string;
+      readonly cli: string;
+      readonly model?: string;
+      readonly effort?: string;
+      readonly attachments?: readonly string[];
+      readonly mountedSkills?: readonly string[];
+      readonly mountedMcps?: readonly string[];
+      readonly idempotencyKey: string;
+    } & JsonObject)
+  | ({ readonly kind: "chat.stop" } & JsonObject)
+  | ({
+      readonly kind: "sidechat.send";
+      readonly prompt: string;
+      readonly idempotencyKey: string;
+    } & JsonObject)
+  | ({ readonly kind: "block.toggleCollapse"; readonly blockId: string } & JsonObject)
+  | ({ readonly kind: "nav.setTab"; readonly tab: PrimaryTab } & JsonObject)
+  | ({ readonly kind: "nav.setSettingsSection"; readonly section: SettingsSection } & JsonObject)
+  | ({ readonly kind: "nav.setSearch"; readonly query: string } & JsonObject)
+  | ({ readonly kind: "nav.setCli"; readonly cli: string } & JsonObject)
+  | ({ readonly kind: "nav.setModel"; readonly model: string } & JsonObject)
+  | ({ readonly kind: "nav.setEffort"; readonly effort: string } & JsonObject)
+  | ({ readonly kind: "composer.addAttachment"; readonly path: string } & JsonObject)
+  | ({ readonly kind: "composer.removeAttachment"; readonly path: string } & JsonObject)
+  | ({
+      readonly kind: "composer.uploadAttachment";
+      readonly filename: string;
+      readonly contentBase64: string;
+    } & JsonObject)
+  | ({ readonly kind: "composer.toggleSkill"; readonly name: string } & JsonObject)
+  | ({ readonly kind: "composer.toggleMcp"; readonly name: string } & JsonObject)
+  | ({ readonly kind: "ui.toggleSidebar" } & JsonObject)
+  | ({ readonly kind: "ui.setMobileDrawer"; readonly open: boolean } & JsonObject)
+  | ({ readonly kind: "ui.toggleWorkbench"; readonly tab?: WorkbenchTab } & JsonObject)
+  | ({ readonly kind: "ui.setWorkbenchTab"; readonly tab: WorkbenchTab } & JsonObject)
+  | ({ readonly kind: "ui.toggleSideChat" } & JsonObject)
+  | ({ readonly kind: "ui.setSpotlight"; readonly open: boolean } & JsonObject)
+  | ({ readonly kind: "ui.setNewProjectDialog"; readonly open: boolean } & JsonObject)
+  | ({ readonly kind: "ui.setSettingsDialog"; readonly open: boolean } & JsonObject)
+  | ({ readonly kind: "ui.setTheme"; readonly preference: ThemePreference } & JsonObject)
+  | ({ readonly kind: "ui.setLocale"; readonly preference: LocalePreference } & JsonObject)
+  | ({ readonly kind: "ui.setViewportClass"; readonly viewportClass: ViewportClass } & JsonObject)
+  | ({ readonly kind: "ui.clearToast" } & JsonObject)
+  | ({
+      readonly kind: "project.setDraft";
+      readonly name?: string;
+      readonly dir?: string;
+    } & JsonObject)
+  | ({ readonly kind: "project.addDraftDir"; readonly dir: string } & JsonObject)
+  | ({ readonly kind: "project.removeDraftDir"; readonly dir: string } & JsonObject)
+  | ({ readonly kind: "project.pickDirectory" } & JsonObject)
+  | ({ readonly kind: "project.select"; readonly projectId: string | null } & JsonObject)
+  | ({
+      readonly kind: "project.create";
+      readonly name: string;
+      readonly dir: string;
+      readonly dirs?: readonly string[];
+      readonly coordinatorCli: string;
+    } & JsonObject)
+  | ({
+      readonly kind: "project.setArchived";
+      readonly projectId: string;
+      readonly archived: boolean;
+    } & JsonObject)
+  | ({ readonly kind: "project.delete"; readonly projectId: string } & JsonObject)
+  | ({ readonly kind: "approval.openModal"; readonly approvalId: string | null } & JsonObject)
+  | ({
+      readonly kind: "approval.resolve";
+      readonly approvalId: string;
+      readonly decision: "approved" | "rejected";
+      readonly actor: string;
+      readonly comment?: string;
+      readonly idempotencyKey: string;
+    } & JsonObject)
+  | ({ readonly kind: "sandbox.moveRoot"; readonly newRootPath: string } & JsonObject)
+  | ({
+      readonly kind: "sandbox.setDiscovery";
+      readonly allowPathScan: boolean;
+      readonly allowAuthCheck: boolean;
+    } & JsonObject)
+  | ({
+      readonly kind: "sandbox.grantPath";
+      readonly path: string;
+      readonly access: PathAccessName;
+      readonly scope: GrantScopeName;
+      readonly projectId?: string;
+    } & JsonObject)
+  | ({
+      readonly kind: "sandbox.revokePath";
+      readonly path: string;
+      readonly projectId?: string;
+    } & JsonObject)
+  | ({
+      readonly kind: "sandbox.allowDomain";
+      readonly host: string;
+      readonly scope: GrantScopeName;
+      readonly projectId?: string;
+    } & JsonObject)
+  | ({
+      readonly kind: "sandbox.removeDomain";
+      readonly host: string;
+      readonly projectId?: string;
+    } & JsonObject)
+  | ({
+      readonly kind: "sandbox.importAuth";
+      readonly toolId: string;
+      readonly profileId?: string;
+    } & JsonObject)
+  | ({ readonly kind: "tools.scan"; readonly includeAuthCheck?: boolean } & JsonObject)
+  | ({
+      readonly kind: "tools.setPath";
+      readonly toolId: string;
+      readonly customPath: string;
+    } & JsonObject)
+  | ({
+      readonly kind: "tools.install";
+      readonly toolId: string;
+      readonly method?: ToolInstallOption["kind"];
+    } & JsonObject)
+  | ({ readonly kind: "tools.upgrade"; readonly toolId: string } & JsonObject)
+  | ({
+      readonly kind: "settings.setPermissionMode";
+      readonly mode: PermissionModeName;
+    } & JsonObject)
+  | ({
+      readonly kind: "secrets.check";
+      readonly keys: readonly string[];
+    } & JsonObject)
+  | ({
+      readonly kind: "secrets.set";
+      readonly key: string;
+      readonly value: string;
+    } & JsonObject)
+  | ({
+      readonly kind: "secrets.delete";
+      readonly key: string;
+    } & JsonObject)
+  | ({
+      readonly kind: "sandbox.pickAndGrantPath";
+      readonly access: PathAccessName;
+      readonly scope: GrantScopeName;
+      readonly projectId?: string;
+    } & JsonObject)
+  | ({
+      readonly kind: "workspace.openInHost";
+      readonly path: string;
+    } & JsonObject)
+  | ({
+      readonly kind: "ui.copyText";
+      readonly text: string;
+      readonly label?: string;
+    } & JsonObject)
+  | ({
+      readonly kind: "ui.notify";
+      readonly title: string;
+      readonly body: string;
+    } & JsonObject)
+  | ({
+      readonly kind: "cache.evict";
+      readonly handle: string;
+    } & JsonObject)
+  | MaasAppIntent;
+
+export type IntentByKind<K extends AppIntent["kind"]> = Extract<AppIntent, { kind: K }>;
+
+export type IntentRegistry = {
+  readonly [K in AppIntent["kind"]]: (intent: IntentByKind<K>) => Promise<void> | void;
+};

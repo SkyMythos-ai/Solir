@@ -1,0 +1,23 @@
+{
+  "error.unauthorized": "本地守护进程认证失败，请检查 Bearer 令牌。",
+  "error.network": "无法连接到本地 solird 守护进程。",
+  "run.waitingApproval": "运行已暂停，等待对 {{action}} 的显式审批。",
+  "run.resuming": "已通过 solird 签名审批，正在恢复受控运行…",
+  "run.completed": "受控运行已完成。",
+  "run.cancelled": "运行已取消。",
+  "approval.approvedToast": "已获 solird 签发确认 ({{signature}})。",
+  "approval.rejectedToast": "已由本地负责人驳回该动作。",
+  "err.unsupported_op": "本地守护进程不支持此操作。",
+  "err.paired_device_required": "此操作需要已完成配对并通过加密验证的设备。",
+  "err.native_host_required": "此操作仅支持在本地原生 Solir 应用中执行。",
+  "err.rpc_failed": "本地守护进程未能完成该请求。",
+  "err.encode": "编码守护进程响应失败。",
+  "err.trust_declined": "请求的操作已被本地信任策略拒绝。",
+  "err.invalid_argument": "一个或多个请求参数无效。",
+  "err.not_found": "未找到请求的资源。",
+  "err.failed_precondition": "当前状态不允许执行此操作。",
+  "err.aborted": "由于并发状态冲突，操作已中止。",
+  "err.unavailable": "服务暂时不可用，请稍后重试。",
+  "err.permission_denied": "没有执行此操作的权限。",
+  "err.conflict": "资源已存在或与当前状态冲突。"
+}

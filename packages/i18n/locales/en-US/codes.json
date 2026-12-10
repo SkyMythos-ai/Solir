@@ -1,0 +1,23 @@
+{
+  "error.unauthorized": "Local daemon authentication failed. Check your bearer token.",
+  "error.network": "Unable to reach local solird daemon.",
+  "run.waitingApproval": "Run paused awaiting explicit approval for {{action}}.",
+  "run.resuming": "Approval verified by solird. Resuming controlled run…",
+  "run.completed": "Controlled run completed successfully.",
+  "run.cancelled": "Run cancelled.",
+  "approval.approvedToast": "Approval confirmed by solird ({{signature}}).",
+  "approval.rejectedToast": "Action rejected by local owner.",
+  "err.unsupported_op": "This operation is not supported by the local daemon.",
+  "err.paired_device_required": "A paired device with cryptographic verification is required for this action.",
+  "err.native_host_required": "This action can only be performed from the local native Solir app.",
+  "err.rpc_failed": "The local daemon could not complete the request.",
+  "err.encode": "Failed to encode the daemon response.",
+  "err.trust_declined": "The requested action was declined by the local trust policy.",
+  "err.invalid_argument": "One or more request parameters are invalid.",
+  "err.not_found": "The requested resource could not be found.",
+  "err.failed_precondition": "The current state does not allow this operation.",
+  "err.aborted": "The operation was aborted due to a concurrent state conflict.",
+  "err.unavailable": "The service is temporarily unavailable. Please try again.",
+  "err.permission_denied": "Permission denied for this operation.",
+  "err.conflict": "The resource already exists or conflicts with existing state."
+}

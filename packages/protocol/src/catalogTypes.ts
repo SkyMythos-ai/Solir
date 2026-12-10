@@ -1,0 +1,127 @@
+export interface CLIRuntimeInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly cmd: string;
+  readonly path: string;
+  readonly ver: string;
+  readonly auth: string;
+  readonly roleHint: string;
+  readonly defaultModel: string;
+  readonly models: readonly string[];
+  readonly defaultEffort: string;
+  readonly effortLevels: readonly string[];
+  readonly modelEffortLevels: Readonly<Record<string, readonly string[]>>;
+  readonly mode: string;
+  readonly providerId?: string;
+  readonly providerName?: string;
+  readonly supportsMaas: boolean;
+  readonly enabled: boolean;
+  readonly ping: string;
+  readonly found: boolean;
+}
+
+export interface SkillInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly short: string;
+  readonly dirs: readonly string[];
+  readonly source: string;
+  readonly installed: boolean;
+  readonly enabled: boolean;
+  readonly cliSync: readonly string[];
+  readonly trigger: string;
+  readonly rules: readonly string[];
+  readonly boundEmployees: readonly string[];
+  readonly desc: string;
+}
+
+export interface MCPServerInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly sourceType: string;
+  readonly command?: string;
+  readonly args?: readonly string[];
+  readonly url?: string;
+  readonly enabled: boolean;
+  readonly source: string;
+}
+
+export interface SessionThreadSummary {
+  readonly id: string;
+  readonly title: string;
+  readonly cli: string;
+  readonly employeeName?: string;
+  readonly worktreePath?: string;
+  readonly worktreeMode?: string;
+  readonly branch: string;
+  readonly status: string;
+  readonly reviewState?: string;
+  readonly diffSummary?: string;
+  readonly diffFileCount: number;
+  readonly added: number;
+  readonly deleted: number;
+  readonly prompt?: string;
+  readonly output?: string;
+  readonly error?: string;
+  readonly exitCode?: number;
+  readonly updatedAt: string;
+}
+
+export interface SessionMcpUsage {
+  readonly server: string;
+  readonly callCount: number;
+  readonly tools: readonly string[];
+  readonly hasError: boolean;
+  readonly active: boolean;
+  readonly mounted: boolean;
+}
+
+export type MaasConnectorType = "apigo" | "skymythos" | "generic";
+
+export type MaasGatewayKind = "auto" | "apigo" | "generic";
+export type CLIRoutingConfig = MaasCliRouting;
+export type MaasModel = MaasModelEntry;
+
+export interface MaasModelEntry {
+  readonly id: string;
+  readonly name: string;
+  readonly family: string;
+  readonly ownedBy?: string;
+  readonly contextWindow: number;
+  readonly protocols: readonly string[];
+  readonly vision?: boolean;
+  readonly reasoning?: boolean;
+}
+
+export interface MaasProviderSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly baseUrl: string;
+  readonly rootUrl?: string;
+  readonly apiKeyPreview: string;
+  readonly maskedApiKey?: string;
+  readonly hasApiKey: boolean;
+  readonly connectorType: MaasConnectorType;
+  readonly gatewayKind: MaasGatewayKind;
+  readonly detectedKind?: string;
+  readonly enabled: boolean;
+  readonly models: readonly MaasModelEntry[];
+  readonly cliAssignments: Readonly<Record<string, readonly string[]>>;
+  readonly modelProtocols: Readonly<Record<string, string>>;
+  readonly lastSyncedAt: string;
+  readonly lastError: string;
+  readonly lastSyncError?: string;
+}
+
+export interface MaasCliRouting {
+  readonly cli: string;
+  readonly mode: "native" | "maas";
+  readonly providerId: string;
+  readonly providerName: string;
+  readonly defaultModel: string;
+}
+
+export interface MaasStateSnapshot {
+  readonly providers: readonly MaasProviderSummary[];
+  readonly cliRouting: Readonly<Record<string, MaasCliRouting>>;
+}

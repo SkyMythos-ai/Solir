@@ -1,0 +1,10 @@
+{
+  "card.approvalTitle": "Solir 高风险操作待审批",
+  "card.actionField": "执行动作：{{action}}",
+  "card.impactField": "影响范围：{{scope}}",
+  "card.taskField": "任务编号：{{taskId}}",
+  "card.approveBtn": "批准并恢复执行",
+  "card.rejectBtn": "驳回",
+  "card.approvedNotice": "已由 {{actor}} 通过 {{channel}} 批准，正在恢复受控执行。",
+  "card.rejectedNotice": "已由 {{actor}} 通过 {{channel}} 驳回：{{comment}}"
+}

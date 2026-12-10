@@ -1,0 +1,75 @@
+syntax = "proto3";
+
+package solir.clef.v1;
+
+option go_package = "github.com/SkyMythos-ai/skybot/internal/clef/pb;clefpb";
+
+enum ToolSource {
+  TOOL_SOURCE_UNSPECIFIED = 0;
+  TOOL_SOURCE_NONE = 1;
+  TOOL_SOURCE_SANDBOX = 2;
+  TOOL_SOURCE_HOST = 3;
+  TOOL_SOURCE_CUSTOM_PATH = 4;
+}
+
+enum InstallMethodKind {
+  INSTALL_METHOD_KIND_UNSPECIFIED = 0;
+  INSTALL_METHOD_KIND_OFFICIAL_BINARY = 1;
+  INSTALL_METHOD_KIND_MISE = 2;
+  INSTALL_METHOD_KIND_HOMEBREW = 3;
+  INSTALL_METHOD_KIND_NPM = 4;
+  INSTALL_METHOD_KIND_CARGO = 5;
+}
+
+message InstallMethod {
+  InstallMethodKind kind = 1;
+  string label = 2;
+  string command = 3;
+  bool available = 4;
+}
+
+message ToolEntry {
+  string id = 1;
+  string name = 2;
+  bool installed = 3;
+  ToolSource source = 4;
+  string binary_path = 5;
+  string custom_path = 6;
+  string version = 7;
+  bool authenticated = 8;
+  string login_hint = 9;
+  repeated InstallMethod install_methods = 10;
+}
+
+message ListToolsRequest {}
+
+message ListToolsResponse {
+  repeated ToolEntry tools = 1;
+  bool discovery_enabled = 2;
+  bool mise_detected = 3;
+}
+
+message ScanToolsRequest {
+  bool include_auth_check = 1;
+}
+
+message SetToolPathRequest {
+  string tool_id = 1;
+  string custom_path = 2;
+}
+
+message InstallToolRequest {
+  string tool_id = 1;
+  InstallMethodKind method = 2;
+}
+
+message UpgradeToolRequest {
+  string tool_id = 1;
+}
+
+message ToolLogDelta {
+  string tool_id = 1;
+  string line = 2;
+  bool done = 3;
+  bool success = 4;
+}

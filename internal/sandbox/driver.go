@@ -1,0 +1,88 @@
+package sandbox
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+// DriverKind identifies the sandbox isolation backend.
+type DriverKind string
+
+const (
+	DriverOSNative DriverKind = "os_native"
+	DriverMicroVM  DriverKind = "microvm_reserved"
+)
+
+// ExecSpec describes a command launched inside Solir's dual-boundary sandbox.
+type ExecSpec struct {
+	SessionID   string
+	ProfileID   string
+	WorkDir     string
+	Binary      string
+	Args        []string
+	Env         map[string]string
+	Layout      *SandboxLayout
+	UserHome    string
+	Grants      []PathGrant
+	ProxyURL    string
+	ProxyPort   int
+	AllowDirect bool // false enforces loopback-only network through NetworkProxy
+}
+
+// PreparedCmd wraps an *exec.Cmd and a cleanup function for ephemeral sandbox policy files.
+type PreparedCmd struct {
+	Cmd     *exec.Cmd
+	Cleanup func()
+}
+
+// Driver constructs OS-isolated child processes with isolated HOME and scoped external PathGrants.
+type Driver interface {
+	Kind() DriverKind
+	Prepare(ctx context.Context, spec ExecSpec) (*PreparedCmd, error)
+}
+
+// NewDefaultDriver returns the platform's OS-native sandbox driver.
+func NewDefaultDriver() Driver {
+	return newPlatformDriver()
+}
+
+func buildSandboxEnv(spec ExecSpec, profileHome, configDir, tmpDir string) []string {
+	base := make(map[string]string)
+	for _, entry := range os.Environ() {
+		if k, v, ok := strings.Cut(entry, "="); ok {
+			base[k] = v
+		}
+	}
+	base["HOME"] = profileHome
+	base["USERPROFILE"] = profileHome
+	base["XDG_CONFIG_HOME"] = filepath.Join(profileHome, ".config")
+	base["XDG_DATA_HOME"] = filepath.Join(profileHome, ".local", "share")
+	base["XDG_CACHE_HOME"] = filepath.Join(profileHome, ".cache")
+	base["TMPDIR"] = tmpDir
+	base["TEMP"] = tmpDir
+	base["TMP"] = tmpDir
+	base["SOLIR_SANDBOX_ROOT"] = spec.Layout.Root
+	base["SOLIR_SESSION_CONFIG_DIR"] = configDir
+	base["AI_AGENT"] = "solir"
+	if spec.Layout != nil {
+		base["PATH"] = spec.Layout.BinDir() + string(os.PathListSeparator) + base["PATH"]
+	}
+	if spec.ProxyURL != "" {
+		base["HTTP_PROXY"] = spec.ProxyURL
+		base["HTTPS_PROXY"] = spec.ProxyURL
+		base["http_proxy"] = spec.ProxyURL
+		base["https_proxy"] = spec.ProxyURL
+		base["NO_PROXY"] = "127.0.0.1,localhost"
+	}
+	maps.Copy(base, spec.Env)
+	out := make([]string, 0, len(base))
+	for k, v := range base {
+		out = append(out, fmt.Sprintf("%s=%s", k, v))
+	}
+	return out
+}

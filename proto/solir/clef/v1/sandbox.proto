@@ -1,0 +1,103 @@
+syntax = "proto3";
+
+package solir.clef.v1;
+
+import "solir/clef/v1/approvals.proto";
+
+option go_package = "github.com/SkyMythos-ai/skybot/internal/clef/pb;clefpb";
+
+enum SandboxDriverKind {
+  SANDBOX_DRIVER_KIND_UNSPECIFIED = 0;
+  SANDBOX_DRIVER_KIND_OS_NATIVE = 1;
+  SANDBOX_DRIVER_KIND_MICROVM_RESERVED = 2;
+}
+
+enum PathAccessMode {
+  PATH_ACCESS_MODE_UNSPECIFIED = 0;
+  PATH_ACCESS_MODE_READ_ONLY = 1;
+  PATH_ACCESS_MODE_READ_WRITE = 2;
+}
+
+message SandboxProfile {
+  string id = 1;
+  string name = 2;
+  string home_path = 3;
+}
+
+message PathGrant {
+  string path = 1;
+  PathAccessMode access = 2;
+  GrantScope scope = 3;
+  string project_id = 4;
+}
+
+message DomainRule {
+  string host = 1;
+  GrantScope scope = 2;
+  string project_id = 3;
+}
+
+message DiscoveryAccess {
+  bool allow_path_scan = 1;
+  bool allow_auth_check = 2;
+  int64 granted_at_unix = 3;
+}
+
+message SandboxSettings {
+  string root_path = 1;
+  bool is_custom_root = 2;
+  SandboxDriverKind driver = 3;
+  string active_profile_id = 4;
+  repeated SandboxProfile profiles = 5;
+  repeated PathGrant path_grants = 6;
+  repeated DomainRule domain_rules = 7;
+  repeated string default_domains = 8;
+  repeated string protected_paths = 9;
+  DiscoveryAccess discovery = 10;
+}
+
+message SandboxGetRequest {}
+
+message MoveSandboxRequest {
+  string new_root_path = 1;
+}
+
+message SetDiscoveryAccessRequest {
+  bool allow_path_scan = 1;
+  bool allow_auth_check = 2;
+}
+
+message GrantPathRequest {
+  string path = 1;
+  PathAccessMode access = 2;
+  GrantScope scope = 3;
+  string project_id = 4;
+}
+
+message RevokePathRequest {
+  string path = 1;
+  string project_id = 2;
+}
+
+message AllowDomainRequest {
+  string host = 1;
+  GrantScope scope = 2;
+  string project_id = 3;
+}
+
+message RemoveDomainRequest {
+  string host = 1;
+  string project_id = 2;
+}
+
+message ImportAuthRequest {
+  string profile_id = 1;
+  string tool_id = 2;
+}
+
+message ImportAuthResponse {
+  bool imported = 1;
+  string profile_id = 2;
+  string tool_id = 3;
+  repeated string copied_files = 4;
+}

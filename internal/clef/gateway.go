@@ -1,0 +1,606 @@
+package clef
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/SkyMythos-ai/skybot/internal/auth"
+	"github.com/SkyMythos-ai/skybot/internal/bus"
+	clefpb "github.com/SkyMythos-ai/skybot/internal/clef/pb"
+	"github.com/SkyMythos-ai/skybot/internal/localbrowser"
+	"github.com/SkyMythos-ai/skybot/internal/maas"
+	"github.com/SkyMythos-ai/skybot/internal/projects"
+	"github.com/SkyMythos-ai/skybot/internal/sandbox"
+	"github.com/SkyMythos-ai/skybot/internal/sessionlog"
+	"github.com/SkyMythos-ai/skybot/internal/supervisor"
+	"github.com/SkyMythos-ai/skybot/internal/tools"
+)
+
+type opHandler func(ctx context.Context, conn *peerConn, req *clefpb.RpcRequest) (proto.Message, error)
+
+type peerConn struct {
+	peer       PeerContext
+	writer     io.Writer
+	writeMu    sync.Mutex
+	pendingMu  sync.Mutex
+	pendingRPC map[string]chan *clefpb.RpcResponse
+}
+
+func (c *peerConn) sendFrame(kind bus.FrameKind, payload []byte) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	return bus.EncodeFrame(c.writer, kind, payload)
+}
+
+func (c *peerConn) sendProto(kind bus.FrameKind, msg proto.Message) error {
+	raw, err := proto.Marshal(msg)
+	if err != nil {
+		return err
+	}
+	return c.sendFrame(kind, raw)
+}
+
+// GatewayConfig bundles all domain dependencies injected into ClefGateway.
+type GatewayConfig struct {
+	SolirHome string
+	UserHome  string
+	Auth      *auth.Manager
+	Trust     *auth.TrustAuthority
+	Bus       *bus.EventBus
+	Sessions  *sessionlog.Store
+	Policy    *sandbox.PolicyStore
+	Driver    sandbox.Driver
+	Tools     *tools.Manager
+	Projects  *projects.Manager
+	Browser   *localbrowser.Manager
+	Loop      *supervisor.SessionLoop
+	Runs      *supervisor.RunCoordinator
+}
+
+// Gateway is the single unified Clef Protobuf control plane for all 5 platforms.
+type Gateway struct {
+	cfg      GatewayConfig
+	proxy    *sandbox.NetworkProxy
+	scrubber *SecretScrubber
+	secrets  *RuntimeSecretStore
+	idem     *IdempotencyStore
+	handlers map[clefpb.ClefOp]opHandler
+
+	stateMu        sync.RWMutex
+	permissionMode clefpb.PermissionMode
+	locale         string
+	localePrefSeq  int64
+	projectsMeta   map[string]*clefpb.Project
+	sessionsMeta   map[string]*clefpb.Session
+	profiles       map[string]*clefpb.AgentProfile
+	automations    map[string]*clefpb.Automation
+	approvals      map[string]*clefpb.ApprovalRecord
+	maasProviders  map[string]*maas.MaasProvider
+	maasAPIKeys    map[string]string
+	maasRouting    map[string]maas.CLIRoutingConfig
+	peersMu        sync.RWMutex
+	peers          map[*peerConn]struct{}
+	reqSeq         atomic.Int64
+}
+
+// NewGateway constructs a ClefGateway with embedded NetworkProxy and all domain handlers.
+func NewGateway(cfg GatewayConfig) (*Gateway, error) {
+	if cfg.Driver == nil {
+		cfg.Driver = sandbox.NewDefaultDriver()
+	}
+	if cfg.Loop == nil {
+		cfg.Loop = supervisor.NewSessionLoop()
+	}
+	g := &Gateway{
+		cfg:            cfg,
+		scrubber:       NewSecretScrubber(),
+		secrets:        NewRuntimeSecretStore(),
+		idem:           NewIdempotencyStore(512),
+		handlers:       make(map[clefpb.ClefOp]opHandler),
+		permissionMode: clefpb.PermissionMode_PERMISSION_MODE_STANDARD,
+		locale:         "en-US",
+		projectsMeta:   make(map[string]*clefpb.Project),
+		sessionsMeta:   make(map[string]*clefpb.Session),
+		profiles:       defaultAgentProfiles(),
+		automations:    make(map[string]*clefpb.Automation),
+		approvals:      make(map[string]*clefpb.ApprovalRecord),
+		maasProviders:  make(map[string]*maas.MaasProvider),
+		maasAPIKeys:    make(map[string]string),
+		maasRouting:    defaultMaasRouting(),
+		peers:          make(map[*peerConn]struct{}),
+	}
+	g.loadPersistedState()
+	proxy, err := sandbox.StartNetworkProxy(cfg.Policy, g.handleDomainElevation)
+	if err != nil {
+		return nil, err
+	}
+	g.proxy = proxy
+	g.registerAllHandlers()
+	return g, nil
+}
+
+// Close shuts down the embedded NetworkProxy and SessionLoop cleanly.
+func (g *Gateway) Close() error {
+	if g.cfg.Loop != nil {
+		g.cfg.Loop.Close()
+	}
+	if g.proxy != nil {
+		return g.proxy.Close()
+	}
+	return nil
+}
+
+// Scrubber exposes the gateway SecretScrubber so keychain updates refresh active masks.
+func (g *Gateway) Scrubber() *SecretScrubber {
+	return g.scrubber
+}
+
+// ApplyHostSecrets updates solird's RAM-only secret store and refreshes SecretScrubber masks.
+// Invoked exclusively by the private Native Host -> solird stdin control stream.
+func (g *Gateway) ApplyHostSecrets(set map[string]string, del []string) {
+	g.secrets.Apply(set, del)
+	g.refreshScrubberSecrets()
+}
+
+// RuntimeSecrets returns a defensive snapshot of RAM-only host secrets for sandbox child env injection.
+func (g *Gateway) RuntimeSecrets() map[string]string {
+	return g.secrets.Snapshot()
+}
+
+// ProxyURL returns the loopback URL of the embedded sandbox NetworkProxy.
+func (g *Gateway) ProxyURL() string {
+	if g.proxy == nil {
+		return ""
+	}
+	return g.proxy.URL()
+}
+
+// ServeStream runs the full-duplex Clef binary frame loop on any native io.ReadWriter (UDS, Named Pipe, Iroh).
+func (g *Gateway) ServeStream(ctx context.Context, rw io.ReadWriter, peer PeerContext) error {
+	if peer.DevicePubKeyHex != "" && g.cfg.Trust != nil {
+		if err := g.cfg.Trust.RegisterTrustedDeviceKey(peer.DevicePubKeyHex, peer.Principal.Name); err != nil {
+			slog.Debug("clef peer key registration skipped", "err", err)
+		}
+	}
+	conn := &peerConn{
+		peer:       peer,
+		writer:     rw,
+		pendingRPC: make(map[string]chan *clefpb.RpcResponse),
+	}
+	g.addPeer(conn)
+	defer g.removePeer(conn)
+
+	subCtx, cancelSub := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer cancelSub()
+
+	wg.Go(func() {
+		g.forwardBusEvents(subCtx, conn)
+	})
+
+	const maxConcurrentHandlers = 32
+	sem := make(chan struct{}, maxConcurrentHandlers)
+
+	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		kind, payload, err := bus.DecodeFrame(rw)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+		g.dispatchInboundFrame(subCtx, conn, kind, payload, &wg, sem)
+	}
+}
+
+func (g *Gateway) dispatchInboundFrame(
+	ctx context.Context,
+	conn *peerConn,
+	kind bus.FrameKind,
+	payload []byte,
+	wg *sync.WaitGroup,
+	sem chan struct{},
+) {
+	switch kind {
+	case bus.FrameKindHeartbeat:
+		g.trySendFrame(conn, bus.FrameKindHeartbeat, nil)
+	case bus.FrameKindRPCReq:
+		var req clefpb.RpcRequest
+		if err := proto.Unmarshal(payload, &req); err != nil {
+			return
+		}
+		g.spawnBounded(ctx, wg, sem, func() { g.handleClientRPC(ctx, conn, &req) })
+	case bus.FrameKindRPCRes:
+		var res clefpb.RpcResponse
+		if err := proto.Unmarshal(payload, &res); err != nil {
+			return
+		}
+		g.deliverReverseRPCResponse(conn, &res)
+	case bus.FrameKindSyncHello:
+		var hello clefpb.SyncHello
+		if err := proto.Unmarshal(payload, &hello); err != nil {
+			return
+		}
+		g.spawnBounded(ctx, wg, sem, func() { g.handleSyncHello(conn, &hello) })
+	}
+}
+
+func (g *Gateway) spawnBounded(ctx context.Context, wg *sync.WaitGroup, sem chan struct{}, fn func()) {
+	select {
+	case sem <- struct{}{}:
+	case <-ctx.Done():
+		return
+	}
+	wg.Go(func() {
+		defer func() { <-sem }()
+		fn()
+	})
+}
+
+func (g *Gateway) trySendFrame(conn *peerConn, kind bus.FrameKind, payload []byte) {
+	if err := conn.sendFrame(kind, payload); err != nil {
+		slog.Debug("clef send frame failed", "kind", kind, "err", err)
+	}
+}
+
+func (g *Gateway) trySendProto(conn *peerConn, kind bus.FrameKind, msg proto.Message) {
+	if err := conn.sendProto(kind, msg); err != nil {
+		slog.Debug("clef send proto failed", "kind", kind, "err", err)
+	}
+}
+
+func (g *Gateway) sendRPCError(conn *peerConn, reqID string, rpcErr *clefpb.RpcError) {
+	scrubbed := g.scrubber.ScrubProto(rpcErrResp(reqID, rpcErr))
+	g.trySendProto(conn, bus.FrameKindRPCRes, scrubbed)
+}
+
+func (g *Gateway) handleClientRPC(ctx context.Context, conn *peerConn, req *clefpb.RpcRequest) {
+	if code, reason, i18nKey, allowed := AuthorizeOp(conn.peer, req.GetOp()); !allowed {
+		g.sendRPCError(conn, req.GetReqId(), newRpcError(code, reason, i18nKey, req.GetOp().String(), opMetadata(req.GetOp())))
+		return
+	}
+	if cached, ok := g.idem.Get(req.GetIdempotencyKey()); ok {
+		g.trySendProto(conn, bus.FrameKindRPCRes, &clefpb.RpcResponse{
+			ReqId:   req.GetReqId(),
+			Ok:      true,
+			Payload: cached,
+		})
+		return
+	}
+	handler, ok := g.handlers[req.GetOp()]
+	if !ok {
+		g.sendRPCError(conn, req.GetReqId(), newRpcError(
+			clefpb.StatusCode_STATUS_CODE_UNIMPLEMENTED,
+			"UNSUPPORTED_OP",
+			"err.unsupported_op",
+			req.GetOp().String(),
+			opMetadata(req.GetOp()),
+		))
+		return
+	}
+	msg, err := handler(ctx, conn, req)
+	if err != nil {
+		g.sendRPCError(conn, req.GetReqId(), classifyHandlerError(req.GetOp(), err))
+		return
+	}
+	var outBytes []byte
+	if msg != nil {
+		scrubbed := g.scrubber.ScrubProto(msg)
+		outBytes, err = proto.Marshal(scrubbed)
+		if err != nil {
+			g.sendRPCError(conn, req.GetReqId(), newRpcError(
+				clefpb.StatusCode_STATUS_CODE_INTERNAL,
+				"ENCODE_ERROR",
+				"err.encode",
+				err.Error(),
+				opMetadata(req.GetOp()),
+			))
+			return
+		}
+	}
+	g.idem.Put(req.GetIdempotencyKey(), outBytes)
+	g.trySendProto(conn, bus.FrameKindRPCRes, &clefpb.RpcResponse{
+		ReqId:   req.GetReqId(),
+		Ok:      true,
+		Payload: outBytes,
+	})
+}
+
+// RequestApproval issues a reverse kernel->client APPROVAL_REQUEST RPC, verifies the hardware Ed25519
+// signature + single-use nonce, and returns the verified ApprovalReply and daemon Ed25519 stamp (INV-09).
+func (g *Gateway) RequestApproval(
+	ctx context.Context,
+	conn *peerConn,
+	req *clefpb.ApprovalRequest,
+) (*clefpb.ApprovalReply, string, error) {
+	if conn == nil {
+		conn = g.anyActivePeer()
+	}
+	if conn == nil {
+		return nil, "", errors.New("no active client connected to authorize approval")
+	}
+	if g.cfg.Trust == nil {
+		return nil, "", errors.New("trust authority not initialized")
+	}
+	nonce, exp, err := g.cfg.Trust.IssueNonce(3 * time.Minute)
+	if err != nil {
+		return nil, "", err
+	}
+	req.Nonce = nonce
+	req.ExpiresAtUnix = exp.Unix()
+	if req.ChallengeHash == "" {
+		sum := sha256.Sum256([]byte(req.GetApprovalId() + "|" + req.GetTargetResource() + "|" + req.GetImpactScope()))
+		req.ChallengeHash = hex.EncodeToString(sum[:])
+	}
+
+	g.recordApproval(&clefpb.ApprovalRecord{
+		ApprovalId:  req.GetApprovalId(),
+		RunId:       req.GetRunId(),
+		SessionId:   req.GetSessionId(),
+		ProjectId:   req.GetProjectId(),
+		Kind:        req.GetKind(),
+		RiskLevel:   req.GetRiskLevel(),
+		Title:       req.GetTargetResource(),
+		Action:      req.GetTargetResource(),
+		ImpactScope: req.GetImpactScope(),
+		Channel:     conn.peer.Transport,
+		Status:      clefpb.ApprovalStatus_APPROVAL_STATUS_PENDING,
+		CreatedAt:   time.Now().UTC().Format(time.RFC3339),
+	})
+
+	replyBytes, err := g.callClient(ctx, conn, clefpb.ClefOp_CLEF_OP_APPROVAL_REQUEST, req)
+	if err != nil {
+		return nil, "", err
+	}
+	var reply clefpb.ApprovalReply
+	if err := proto.Unmarshal(replyBytes, &reply); err != nil {
+		return nil, "", fmt.Errorf("invalid approval reply: %w", err)
+	}
+	scopeStr := grantScopeName(reply.GetGrantScope())
+	stamp, err := g.cfg.Trust.VerifyAndStampApproval(
+		reply.GetPublicKeyHex(),
+		req.GetChallengeHash(),
+		req.GetNonce(),
+		scopeStr,
+		reply.GetSignatureHex(),
+	)
+	if err != nil {
+		return nil, "", fmt.Errorf("INV-09 approval verification rejected: %w", err)
+	}
+
+	status := clefpb.ApprovalStatus_APPROVAL_STATUS_REJECTED
+	if reply.GetGrantScope() != clefpb.GrantScope_GRANT_SCOPE_DENY && reply.GetGrantScope() != clefpb.GrantScope_GRANT_SCOPE_UNSPECIFIED {
+		status = clefpb.ApprovalStatus_APPROVAL_STATUS_APPROVED
+	}
+	g.recordApproval(&clefpb.ApprovalRecord{
+		ApprovalId:     req.GetApprovalId(),
+		RunId:          req.GetRunId(),
+		SessionId:      req.GetSessionId(),
+		ProjectId:      req.GetProjectId(),
+		Kind:           req.GetKind(),
+		RiskLevel:      req.GetRiskLevel(),
+		Title:          req.GetTargetResource(),
+		Action:         req.GetTargetResource(),
+		ImpactScope:    req.GetImpactScope(),
+		Channel:        conn.peer.Transport,
+		Status:         status,
+		GrantScope:     reply.GetGrantScope(),
+		ServerStampHex: stamp,
+		CreatedAt:      time.Now().UTC().Format(time.RFC3339),
+	})
+	return &reply, stamp, nil
+}
+
+func (g *Gateway) callClient(ctx context.Context, conn *peerConn, op clefpb.ClefOp, reqMsg proto.Message) ([]byte, error) {
+	payload, err := proto.Marshal(reqMsg)
+	if err != nil {
+		return nil, err
+	}
+	reqID := fmt.Sprintf("kreq-%d", g.reqSeq.Add(1))
+	ch := make(chan *clefpb.RpcResponse, 1)
+	conn.pendingMu.Lock()
+	conn.pendingRPC[reqID] = ch
+	conn.pendingMu.Unlock()
+	defer func() {
+		conn.pendingMu.Lock()
+		delete(conn.pendingRPC, reqID)
+		conn.pendingMu.Unlock()
+	}()
+
+	if err := conn.sendProto(bus.FrameKindRPCReq, &clefpb.RpcRequest{
+		ReqId:   reqID,
+		Op:      op,
+		Payload: payload,
+	}); err != nil {
+		return nil, err
+	}
+	select {
+	case res := <-ch:
+		if !res.GetOk() {
+			return nil, newRemoteRPCError(res.GetError())
+		}
+		return res.GetPayload(), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (g *Gateway) deliverReverseRPCResponse(conn *peerConn, res *clefpb.RpcResponse) {
+	conn.pendingMu.Lock()
+	ch, ok := conn.pendingRPC[res.GetReqId()]
+	conn.pendingMu.Unlock()
+	if ok {
+		select {
+		case ch <- res:
+		default:
+		}
+	}
+}
+
+func (g *Gateway) handleDomainElevation(ctx context.Context, host, projectID string) (sandbox.GrantScope, error) {
+	reply, _, err := g.RequestApproval(ctx, nil, &clefpb.ApprovalRequest{
+		ApprovalId:              fmt.Sprintf("ap-dom-%d", time.Now().UnixNano()),
+		ProjectId:               projectID,
+		Kind:                    clefpb.ApprovalKind_APPROVAL_KIND_DOMAIN_ACCESS,
+		RiskLevel:               clefpb.RiskLevel_RISK_LEVEL_CRITICAL,
+		TargetResource:          host,
+		ImpactScope:             fmt.Sprintf("Outbound HTTPS access to %s", host),
+		AllowRememberForProject: true,
+	})
+	if err != nil {
+		return sandbox.ScopeDeny, err
+	}
+	return grantScopeFromPB(reply.GetGrantScope()), nil
+}
+
+func (g *Gateway) publishSync(topic clefpb.SyncTopic, op clefpb.SyncDeltaOp, sessionID string, msg proto.Message) {
+	if g.cfg.Bus == nil {
+		return
+	}
+	scrubbed := g.scrubber.ScrubProto(msg)
+	raw, err := proto.Marshal(scrubbed)
+	if err != nil {
+		return
+	}
+	g.cfg.Bus.PublishProtoSync(int32(topic), int32(op), sessionID, raw)
+}
+
+func (g *Gateway) forwardBusEvents(ctx context.Context, conn *peerConn) {
+	if g.cfg.Bus == nil {
+		return
+	}
+	ch, unsub := g.cfg.Bus.Subscribe()
+	defer unsub()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ev := <-ch:
+			if len(ev.RawProto) == 0 {
+				continue
+			}
+			delta := &clefpb.SyncDelta{
+				Topic:           clefpb.SyncTopic(ev.Topic),
+				Epoch:           ev.Epoch,
+				Seq:             ev.Seq,
+				Op:              clefpb.SyncDeltaOp(ev.DeltaOp),
+				SessionId:       ev.SessionID,
+				Payload:         ev.RawProto,
+				TimestampUnixMs: ev.Timestamp.UnixMilli(),
+			}
+			g.trySendProto(conn, bus.FrameKindSyncDelta, delta)
+		}
+	}
+}
+
+func (g *Gateway) handleSyncHello(conn *peerConn, hello *clefpb.SyncHello) {
+	if hello.GetDevicePublicKeyHex() != "" && g.cfg.Trust != nil {
+		if err := g.cfg.Trust.RegisterTrustedDeviceKey(hello.GetDevicePublicKeyHex(), hello.GetClientPlatform()); err != nil {
+			slog.Debug("sync hello key registration skipped", "err", err)
+		}
+	}
+	if g.cfg.Bus == nil {
+		return
+	}
+	for _, cursor := range hello.GetCursors() {
+		g.syncCursor(conn, cursor)
+	}
+}
+
+func (g *Gateway) syncCursor(conn *peerConn, cursor *clefpb.SyncCursor) {
+	replayed, ok := g.cfg.Bus.ReplayTopicSince(int32(cursor.GetTopic()), cursor.GetEpoch(), cursor.GetLastSeq())
+	if ok {
+		for _, ev := range replayed {
+			if len(ev.RawProto) == 0 {
+				continue
+			}
+			g.trySendProto(conn, bus.FrameKindSyncDelta, &clefpb.SyncDelta{
+				Topic:           clefpb.SyncTopic(ev.Topic),
+				Epoch:           ev.Epoch,
+				Seq:             ev.Seq,
+				Op:              clefpb.SyncDeltaOp(ev.DeltaOp),
+				SessionId:       ev.SessionID,
+				Payload:         ev.RawProto,
+				TimestampUnixMs: ev.Timestamp.UnixMilli(),
+			})
+		}
+		return
+	}
+	snap, err := g.buildBootstrap()
+	if err != nil {
+		return
+	}
+	raw, mErr := proto.Marshal(g.scrubber.ScrubProto(snap))
+	if mErr != nil {
+		return
+	}
+	g.trySendProto(conn, bus.FrameKindSyncSnapshot, &clefpb.SyncSnapshot{
+		Topic:   cursor.GetTopic(),
+		Epoch:   g.cfg.Bus.PublicationEpoch(),
+		Seq:     g.cfg.Bus.LatestSeq(),
+		Payload: raw,
+	})
+}
+
+func (g *Gateway) recordApproval(rec *clefpb.ApprovalRecord) {
+	g.stateMu.Lock()
+	g.approvals[rec.GetApprovalId()] = rec
+	g.stateMu.Unlock()
+	g.publishSync(clefpb.SyncTopic_SYNC_TOPIC_APPROVALS, clefpb.SyncDeltaOp_SYNC_DELTA_OP_APPROVAL_UPDATED, rec.GetSessionId(), rec)
+}
+
+func (g *Gateway) addPeer(c *peerConn) {
+	g.peersMu.Lock()
+	g.peers[c] = struct{}{}
+	g.peersMu.Unlock()
+}
+
+func (g *Gateway) removePeer(c *peerConn) {
+	g.peersMu.Lock()
+	delete(g.peers, c)
+	g.peersMu.Unlock()
+}
+
+func (g *Gateway) anyActivePeer() *peerConn {
+	g.peersMu.RLock()
+	defer g.peersMu.RUnlock()
+	for p := range g.peers {
+		return p
+	}
+	return nil
+}
+
+func rpcErrResp(reqID string, rpcErr *clefpb.RpcError) *clefpb.RpcResponse {
+	return &clefpb.RpcResponse{
+		ReqId: reqID,
+		Ok:    false,
+		Error: rpcErr,
+	}
+}
+
+func defaultAgentProfiles() map[string]*clefpb.AgentProfile {
+	return map[string]*clefpb.AgentProfile{
+		"profile-architect": {
+			Id: "profile-architect", Name: "Principal Architect", Role: "Systems & Code Review",
+			Description: "Designs clean modular systems and audits invariants.", DefaultToolId: "claude",
+		},
+		"profile-builder": {
+			Id: "profile-builder", Name: "Full-Stack Builder", Role: "Implementation & Tests",
+			Description: "Ships end-to-end changes inside isolated worktrees.", DefaultToolId: "codex",
+		},
+	}
+}

@@ -1,0 +1,81 @@
+version: "2"
+
+run:
+  timeout: 2m
+
+linters:
+  default: none
+  enable:
+    - govet
+    - staticcheck
+    - errcheck
+    - errorlint
+    - gocritic
+    - bodyclose
+    - unconvert
+    - gosec
+    - depguard
+    - revive
+    - nestif
+  settings:
+    nestif:
+      min-complexity: 4
+    revive:
+      rules:
+        - name: indent-error-flow
+        - name: superfluous-else
+        - name: early-return
+    gosec:
+      # High-signal allowlist (Google Tricorder <10% effective FP rule + zero //nolint policy).
+      # Excludes noisy local-daemon rules (G304 file reads, G204 subprocesses, G101 env/ANSI strings, G401/G505 WS SHA-1).
+      includes:
+        - G102
+        - G103
+        - G106
+        - G108
+        - G109
+        - G110
+        - G111
+        - G112
+        - G114
+        - G115
+        - G118
+        - G201
+        - G202
+        - G402
+        - G404
+        - G501
+    depguard:
+      rules:
+        leaf-foundation-dag:
+          files:
+            - "**/internal/domain/**"
+            - "**/internal/bus/**"
+            - "**/internal/auth/**"
+            - "**/internal/sandbox/**"
+            - "**/internal/isolation/**"
+            - "**/internal/sessionlog/**"
+            - "**/internal/mcp/**"
+            - "**/packages/i18n/**"
+          deny:
+            - pkg: github.com/SkyMythos-ai/skybot/internal/clef
+              desc: "Leaf foundation packages cannot depend on Clef control plane"
+            - pkg: github.com/SkyMythos-ai/skybot/internal/daemon
+              desc: "Leaf foundation packages cannot depend on daemon assembly"
+            - pkg: github.com/SkyMythos-ai/skybot/internal/supervisor
+              desc: "Leaf foundation packages cannot depend on supervisor"
+            - pkg: github.com/SkyMythos-ai/skybot/cmd
+              desc: "Internal packages cannot depend on cmd/*"
+        clef-no-daemon-or-cmd:
+          files:
+            - "**/internal/clef/**"
+          deny:
+            - pkg: github.com/SkyMythos-ai/skybot/internal/daemon
+              desc: "Clef control plane cannot depend on daemon assembly"
+            - pkg: github.com/SkyMythos-ai/skybot/cmd
+              desc: "Clef control plane cannot depend on cmd/*"
+  exclusions:
+    generated: strict
+    paths:
+      - internal/clef/pb
+      - scripts

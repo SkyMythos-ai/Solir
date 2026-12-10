@@ -1,0 +1,77 @@
+//go:build linux
+
+package sandbox
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+)
+
+type linuxBwrapDriver struct{}
+
+func newPlatformDriver() Driver {
+	return &linuxBwrapDriver{}
+}
+
+func (d *linuxBwrapDriver) Kind() DriverKind {
+	return DriverOSNative
+}
+
+func (d *linuxBwrapDriver) Prepare(ctx context.Context, spec ExecSpec) (*PreparedCmd, error) {
+	if spec.Layout == nil {
+		return nil, fmt.Errorf("sandbox layout is required")
+	}
+	profileHome := spec.Layout.ProfileHome(spec.ProfileID)
+	if err := os.MkdirAll(profileHome, 0o700); err != nil {
+		return nil, err
+	}
+	cfgDir, tmpDir, _, err := spec.Layout.EnsureSessionDirs(spec.SessionID)
+	if err != nil {
+		return nil, err
+	}
+
+	bwrapPath, err := exec.LookPath("bwrap")
+	var cmd *exec.Cmd
+	if err == nil {
+		args := buildBwrapArgs(spec, profileHome, tmpDir)
+		cmd = exec.CommandContext(ctx, bwrapPath, args...)
+	} else {
+		cmd = exec.CommandContext(ctx, spec.Binary, spec.Args...)
+	}
+	if spec.WorkDir != "" {
+		cmd.Dir = spec.WorkDir
+	}
+	cmd.Env = buildSandboxEnv(spec, profileHome, cfgDir, tmpDir)
+	return &PreparedCmd{Cmd: cmd, Cleanup: func() {}}, nil
+}
+
+func buildBwrapArgs(spec ExecSpec, profileHome, tmpDir string) []string {
+	args := []string{
+		"--ro-bind", "/usr", "/usr",
+		"--ro-bind", "/bin", "/bin",
+		"--ro-bind", "/lib", "/lib",
+		"--dev", "/dev",
+		"--proc", "/proc",
+		"--bind", spec.Layout.Root, spec.Layout.Root,
+		"--bind", profileHome, profileHome,
+		"--bind", tmpDir, tmpDir,
+	}
+	if spec.WorkDir != "" {
+		args = append(args, "--bind", spec.WorkDir, spec.WorkDir)
+	}
+	for _, g := range spec.Grants {
+		if g.Scope == ScopeDeny || g.Path == "" {
+			continue
+		}
+		if g.Access == AccessReadWrite {
+			args = append(args, "--bind", g.Path, g.Path)
+		} else {
+			args = append(args, "--ro-bind", g.Path, g.Path)
+		}
+	}
+	args = append(args, "--", spec.Binary)
+	args = append(args, spec.Args...)
+	return args
+}

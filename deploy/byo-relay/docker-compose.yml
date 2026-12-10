@@ -1,0 +1,13 @@
+services:
+  iroh-relay:
+    image: n0computer/iroh-relay:latest
+    container_name: solir-byo-relay
+    restart: unless-stopped
+    ports:
+      - "443:443"
+      - "80:80"
+      - "3478:3478/udp"
+    environment:
+      - RUST_LOG=info
+    volumes:
+      - ./relay-data:/var/lib/iroh-relay

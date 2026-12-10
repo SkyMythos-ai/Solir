@@ -1,0 +1,21 @@
+{
+  "name": "@solir/stave",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@solir/i18n": "workspace:*",
+    "@solir/native-spec": "workspace:*",
+    "@solir/protocol": "workspace:*",
+    "zustand": "^5.0.3"
+  }
+}

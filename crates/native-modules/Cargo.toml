@@ -1,0 +1,21 @@
+[package]
+name = "native-modules"
+version = "0.2.0"
+edition = "2021"
+description = "Solir shared Rust native primitives: redb L2 store, Iroh 1.x P2P identity/config, X25519+ML-KEM-1024 AES-256-GCM E2EE, and Mozilla UniFFI exports"
+
+[lib]
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+aes-gcm = "0.10"
+fips203 = { version = "0.5", default-features = false, features = ["default-rng", "ml-kem-1024"] }
+hkdf = "0.12"
+iroh = { version = "1.6", default-features = false, features = ["tls-ring"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+redb = "5.0"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+thiserror = "2"
+uniffi = "0.33"
+x25519-dalek = { version = "2", features = ["static_secrets"] }

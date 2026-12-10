@@ -1,0 +1,146 @@
+// INV-07 Atomic Block Subscriber + INV-06 Exhaustive Record<StreamBlockKind, Renderer>
+import type { ReactNode } from "react";
+import type { StreamBlock, StreamBlockKind } from "@solir/protocol";
+import { Brain, ChevronDown, ChevronRight, FileDiff, Info, PackageCheck } from "lucide-react";
+import { useI18n } from "../i18n";
+import { useBlock, useDispatch } from "../primitives/StaveContext";
+import {
+  ApprovalBlockCard,
+  AssistantMessageBlock,
+  ToolCallStepBlock,
+  type TranslateFn,
+} from "./StreamBlockCards";
+
+type BlockRenderArgs = {
+  block: StreamBlock;
+  t: TranslateFn;
+  onToggleCollapse: () => void;
+  onOpenApproval: (approvalId: string) => void;
+  onOpenSideChat: () => void;
+};
+
+const BLOCK_RENDERERS: Record<StreamBlockKind, (args: BlockRenderArgs) => ReactNode> = {
+  text: ({ block, t, onOpenSideChat }) => {
+    if (block.role === "user") {
+      return (
+        <div className="flex justify-end">
+          <div className="max-w-[85%] rounded-2xl border border-border bg-secondary px-4 py-2.5 text-[14px] leading-relaxed text-foreground sm:max-w-[74%]">
+            <p className="m-0 whitespace-pre-wrap">{block.content}</p>
+          </div>
+        </div>
+      );
+    }
+    return <AssistantMessageBlock block={block} t={t} onOpenSideChat={onOpenSideChat} />;
+  },
+
+  thinking: ({ block, t, onToggleCollapse }) => (
+    <div className="w-full min-w-0 max-w-full overflow-hidden rounded-xl border border-border bg-secondary/45 px-3 py-2">
+      <button
+        type="button"
+        onClick={onToggleCollapse}
+        className="flex w-full cursor-pointer items-center justify-between gap-2 text-left text-xs font-medium text-muted-foreground hover:text-foreground"
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <Brain className="size-3.5 text-primary" />
+          <span>{block.title ?? t("stream.reasoning")}</span>
+        </span>
+        {block.collapsed ? (
+          <ChevronRight className="size-3.5" />
+        ) : (
+          <ChevronDown className="size-3.5" />
+        )}
+      </button>
+      {!block.collapsed ? (
+        <p className="mt-2 border-t border-border pt-2 font-mono text-[12px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-foreground">
+          {block.content}
+        </p>
+      ) : null}
+    </div>
+  ),
+
+  tool_call: ({ block, t, onToggleCollapse }) => (
+    <ToolCallStepBlock block={block} t={t} onToggleCollapse={onToggleCollapse} />
+  ),
+
+  diff: ({ block }) => (
+    <div className="w-full min-w-0 max-w-full overflow-hidden rounded-xl border border-border bg-card">
+      <div className="flex items-center justify-between border-b border-border bg-secondary/60 px-3 py-1.5 text-xs">
+        <span className="inline-flex items-center gap-1.5 font-mono text-foreground">
+          <FileDiff className="size-3.5 text-primary" />
+          {block.meta?.filePath ?? block.title ?? "diff"}
+        </span>
+        <span className="font-mono text-[11px]">
+          <span className="text-[var(--ok)]">+{block.meta?.added ?? 0}</span>{" "}
+          <span className="text-destructive">-{block.meta?.deleted ?? 0}</span>
+        </span>
+      </div>
+      <pre className="solir-thin-scroll overflow-x-auto p-3 font-mono text-[11.5px] leading-relaxed text-foreground">
+        {block.content}
+      </pre>
+    </div>
+  ),
+
+  approval: ({ block, t, onOpenApproval }) => (
+    <ApprovalBlockCard
+      block={block}
+      approvalId={block.meta?.approvalId ?? "ap-1"}
+      t={t}
+      onOpenApproval={onOpenApproval}
+    />
+  ),
+
+  artifact: ({ block, t }) => (
+    <div className="flex items-center justify-between rounded-xl border border-border bg-card px-3.5 py-2.5 text-xs">
+      <span className="inline-flex items-center gap-2 font-medium text-foreground">
+        <PackageCheck className="size-4 text-[var(--ok)]" />
+        {block.title ?? t("stream.artifact")}
+      </span>
+      <span className="font-mono text-[11px] text-muted-foreground">
+        {block.meta?.attachmentUri ?? "solir://artifact"}
+      </span>
+    </div>
+  ),
+
+  notice: ({ block, t }) => {
+    if (block.meta?.isError) {
+      return (
+        <div className="w-full min-w-0 max-w-full overflow-hidden rounded-lg border border-destructive/35 border-l-4 border-l-destructive bg-destructive/8 px-3.5 py-2.5 text-xs">
+          <div className="font-semibold text-destructive">{t("stream.errorTitle")}</div>
+          <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground/90">
+            {block.content}
+          </p>
+        </div>
+      );
+    }
+    return (
+      <div className="flex w-full min-w-0 max-w-full items-start gap-2 rounded-xl border border-border bg-secondary/50 px-3 py-2 text-xs text-muted-foreground">
+        <Info className="mt-0.5 size-3.5 shrink-0 text-primary" />
+        <span className="min-w-0 [overflow-wrap:anywhere]">{block.content}</span>
+      </div>
+    );
+  },
+};
+
+export function StreamBlockRow({ blockId }: { blockId: string }) {
+  const block = useBlock(blockId);
+  const dispatch = useDispatch();
+  const { t } = useI18n();
+  if (!block) return null;
+
+  const render = BLOCK_RENDERERS[block.kind];
+  return (
+    <div
+      className="w-full min-w-0 max-w-full"
+      data-block-id={block.id}
+      data-block-kind={block.kind}
+    >
+      {render({
+        block,
+        t,
+        onToggleCollapse: () => void dispatch({ kind: "block.toggleCollapse", blockId: block.id }),
+        onOpenApproval: (approvalId) => void dispatch({ kind: "approval.openModal", approvalId }),
+        onOpenSideChat: () => void dispatch({ kind: "ui.toggleSideChat" }),
+      })}
+    </div>
+  );
+}

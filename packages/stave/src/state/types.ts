@@ -1,0 +1,96 @@
+import type { StoreApi } from "zustand/vanilla";
+import type {
+  ApprovalItem,
+  CLIRuntimeInfo,
+  DiffFileSummary,
+  EmployeeSummary,
+  MaasStateSnapshot,
+  MCPServerInfo,
+  P2PStatus,
+  PermissionModeName,
+  SandboxState,
+  SessionSummary,
+  SessionThreadSummary,
+  SkillInfo,
+  StreamBlock,
+  ToolEntrySummary,
+  WorkspaceFileNode,
+  WorkspaceProject,
+} from "@solir/protocol";
+import type { Capabilities, ThemePreference } from "@solir/native-spec";
+import type { LocalePreference, SupportedLocale } from "@solir/i18n";
+
+export type PrimaryTab = "chat" | "automation" | "employees" | "market" | "settings";
+export type WorkbenchTab = "files" | "diff" | "tasks" | "p2p";
+export type SettingsSection = "maas" | "appearance" | "isolation" | "archive" | "p2p";
+
+declare const ServerApprovalBrand: unique symbol;
+export type ServerApprovedStamp = string & { readonly [ServerApprovalBrand]: true };
+
+export interface AuthoritativeApprovalRecord extends ApprovalItem {
+  readonly serverSignature?: ServerApprovedStamp;
+  readonly submitting?: boolean;
+}
+
+export interface StaveState {
+  readonly connected: boolean;
+  readonly runtimeMode: "live" | "demo";
+  readonly activeTab: PrimaryTab;
+  readonly activeSessionId: string;
+  readonly activeProjectId: string | null;
+  readonly selectedCli: string;
+  readonly selectedModel: string;
+  readonly selectedEffort: string;
+  readonly composerAttachments: readonly string[];
+  readonly composerMountedSkills: readonly string[];
+  readonly composerMountedMcps: readonly string[];
+  readonly themePreference: ThemePreference;
+  readonly localePreference: LocalePreference;
+  readonly resolvedLocale: SupportedLocale;
+  readonly localePrefSeq: number;
+  readonly searchQuery: string;
+  readonly sidebarOpenDesktop: boolean;
+  readonly mobileDrawerOpen: boolean;
+  readonly workbenchOpen: boolean;
+  readonly workbenchTab: WorkbenchTab;
+  readonly sideChatOpen: boolean;
+  readonly spotlightOpen: boolean;
+  readonly newProjectDialogOpen: boolean;
+  readonly newProjectName: string;
+  readonly newProjectDir: string;
+  readonly newProjectDirs: readonly string[];
+  readonly settingsDialogOpen: boolean;
+  readonly settingsSection: SettingsSection;
+  readonly activeApprovalModalId: string | null;
+  readonly toastMessage: string | null;
+  readonly isStreaming: boolean;
+  readonly permissionMode: PermissionModeName;
+  readonly sandbox: SandboxState | null;
+  readonly tools: readonly ToolEntrySummary[];
+  readonly miseDetected: boolean;
+  readonly toolInstallLogs: Readonly<Record<string, readonly string[]>>;
+  readonly configuredSecrets: Readonly<Record<string, boolean>>;
+  readonly capabilities: Capabilities;
+
+  readonly projects: readonly WorkspaceProject[];
+  readonly sessions: readonly SessionSummary[];
+  readonly employees: readonly EmployeeSummary[];
+  readonly diffs: readonly DiffFileSummary[];
+  readonly files: readonly WorkspaceFileNode[];
+  readonly clis: readonly CLIRuntimeInfo[];
+  readonly maas: MaasStateSnapshot;
+  readonly maasBusyAction: string | null;
+  readonly skills: readonly SkillInfo[];
+  readonly mcpServers: readonly MCPServerInfo[];
+  readonly p2p: P2PStatus;
+
+  readonly blockIdsBySession: Readonly<Record<string, readonly string[]>>;
+  readonly blocksById: Readonly<Record<string, StreamBlock>>;
+  readonly lastSeqBySession: Readonly<Record<string, number>>;
+  readonly processedIdempotencyKeys: Readonly<Record<string, true>>;
+  readonly approvalsById: Readonly<Record<string, AuthoritativeApprovalRecord>>;
+  readonly threadsBySession: Readonly<Record<string, readonly SessionThreadSummary[]>>;
+  readonly sideChatBlocks: readonly StreamBlock[];
+}
+
+export type StaveStoreApi = StoreApi<StaveState>;

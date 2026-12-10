@@ -1,0 +1,13 @@
+version: v2
+modules:
+  - path: proto
+lint:
+  use:
+    - STANDARD
+  ignore_only:
+    # StatusCode in wire.proto mirrors google.rpc.Code (AIP-193) where 0 MUST be OK.
+    ENUM_ZERO_VALUE_SUFFIX:
+      - proto/solir/clef/v1/wire.proto
+breaking:
+  use:
+    - FILE

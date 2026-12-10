@@ -1,0 +1,103 @@
+package clef
+
+import (
+	clefpb "github.com/SkyMythos-ai/skybot/internal/clef/pb"
+)
+
+// OpTrustTier defines the minimum native transport trust level required to invoke a ClefOp.
+// Plain browser/WebSocket transports are not supported and fail closed on every ClefOp.
+type OpTrustTier uint8
+
+const (
+	// TrustPairedDevice requires a local OS IPC host (unix-socket / named-pipe) or a paired
+	// Ed25519 remote native device over Iroh P2P.
+	TrustPairedDevice OpTrustTier = iota + 1
+	// TrustLocalHostOnly requires a strictly local OS IPC peer (unix-socket / named-pipe only).
+	TrustLocalHostOnly
+)
+
+var opTrustTiers = map[clefpb.ClefOp]OpTrustTier{
+	// Tier 1: Paired Native Device (local UDS/Pipe or paired Ed25519 Iroh P2P; blocks unpaired/unknown transports)
+	clefpb.ClefOp_CLEF_OP_SESSION_BOOTSTRAP:            TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_SESSION_CREATE:               TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_SESSION_DELETE:               TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_SESSION_SEND:                 TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_SESSION_STOP:                 TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_SESSION_FORK:                 TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_SESSION_SET_ARCHIVED:         TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_SESSION_UPLOAD_ATTACHMENT:    TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_SANDBOX_GET:                  TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_TOOLS_LIST:                   TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_PROJECT_DIFF:                 TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_PROJECT_LIST_FILES:           TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_PROJECT_READ_FILE:            TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_PROFILES_LIST:                TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_AUTOMATIONS_LIST:             TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_BROWSER_STATUS:               TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_BLOB_FETCH:                   TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_SETTINGS_SET_LOCALE:          TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_APPROVAL_REQUEST:             TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_SANDBOX_ALLOW_DOMAIN:         TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_SANDBOX_REMOVE_DOMAIN:        TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_PROJECT_CREATE:               TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_PROJECT_DELETE:               TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_PROJECT_SET_ARCHIVED:         TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_PROJECT_LIST_THREADS:         TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_PROJECT_WRITE_FILE:           TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_PROFILES_UPSERT:              TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_AUTOMATIONS_RUN:              TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_BROWSER_ACTION:               TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_SETTINGS_SET_PERMISSION_MODE: TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_MAAS_UPSERT_PROVIDER:         TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_MAAS_SYNC_PROVIDER:           TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_MAAS_UPDATE_ASSIGNMENTS:      TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_MAAS_SET_PROVIDER_ENABLED:    TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_MAAS_DELETE_PROVIDER:         TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_MAAS_SET_CLI_ROUTING:         TrustPairedDevice,
+
+	// Tier 2: Local Host Only (unix-socket / named-pipe only; blocks remote mobile Iroh P2P)
+	clefpb.ClefOp_CLEF_OP_SANDBOX_MOVE_ROOT:     TrustLocalHostOnly,
+	clefpb.ClefOp_CLEF_OP_SANDBOX_SET_DISCOVERY: TrustLocalHostOnly,
+	clefpb.ClefOp_CLEF_OP_SANDBOX_GRANT_PATH:    TrustLocalHostOnly,
+	clefpb.ClefOp_CLEF_OP_SANDBOX_REVOKE_PATH:   TrustLocalHostOnly,
+	clefpb.ClefOp_CLEF_OP_SANDBOX_IMPORT_AUTH:   TrustLocalHostOnly,
+	clefpb.ClefOp_CLEF_OP_TOOLS_SCAN:            TrustLocalHostOnly,
+	clefpb.ClefOp_CLEF_OP_TOOLS_SET_PATH:        TrustLocalHostOnly,
+	clefpb.ClefOp_CLEF_OP_TOOLS_INSTALL:         TrustLocalHostOnly,
+	clefpb.ClefOp_CLEF_OP_TOOLS_UPGRADE:         TrustLocalHostOnly,
+}
+
+// OpTrustTierFor returns the required trust tier for a ClefOp.
+func OpTrustTierFor(op clefpb.ClefOp) (OpTrustTier, bool) {
+	tier, ok := opTrustTiers[op]
+	return tier, ok
+}
+
+// AuthorizeOp enforces Solir's 2-tier native transport trust matrix unconditionally (zero dev backdoors).
+func AuthorizeOp(peer PeerContext, op clefpb.ClefOp) (code clefpb.StatusCode, reason, i18nKey string, allowed bool) {
+	tier, ok := opTrustTiers[op]
+	if !ok {
+		return clefpb.StatusCode_STATUS_CODE_UNIMPLEMENTED, "UNSUPPORTED_OP", "err.unsupported_op", false
+	}
+	switch tier {
+	case TrustPairedDevice:
+		if isLocalIPCTransport(peer.Transport) {
+			return clefpb.StatusCode_STATUS_CODE_OK, "", "", true
+		}
+		if peer.Transport == "iroh-p2p" && peer.DevicePubKeyHex != "" {
+			return clefpb.StatusCode_STATUS_CODE_OK, "", "", true
+		}
+		return clefpb.StatusCode_STATUS_CODE_UNAUTHENTICATED, "ERR_PAIRED_DEVICE_REQUIRED", "err.paired_device_required", false
+	case TrustLocalHostOnly:
+		if isLocalIPCTransport(peer.Transport) {
+			return clefpb.StatusCode_STATUS_CODE_OK, "", "", true
+		}
+		return clefpb.StatusCode_STATUS_CODE_PERMISSION_DENIED, "ERR_NATIVE_HOST_REQUIRED", "err.native_host_required", false
+	default:
+		return clefpb.StatusCode_STATUS_CODE_PERMISSION_DENIED, "ERR_NATIVE_HOST_REQUIRED", "err.native_host_required", false
+	}
+}
+
+func isLocalIPCTransport(transport string) bool {
+	return transport == "unix-socket" || transport == "named-pipe"
+}

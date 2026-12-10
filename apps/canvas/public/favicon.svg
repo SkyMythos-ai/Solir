@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <style>
+    .bg-light { display: block; }
+    .bg-dark { display: none; }
+    .rim { stroke: rgba(22, 21, 19, 0.14); }
+    .mark { fill: #161513; }
+    @media (prefers-color-scheme: dark) {
+      .bg-light { display: none; }
+      .bg-dark { display: block; }
+      .rim { stroke: rgba(255, 255, 255, 0.22); }
+      .mark { fill: #F4F4F6; }
+    }
+  </style>
+  <defs>
+    <linearGradient id="solirLightBg" x1="32" y1="2" x2="32" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FCFBFA" />
+      <stop offset="0.5" stop-color="#F3EFE9" />
+      <stop offset="1" stop-color="#EAE4DA" />
+    </linearGradient>
+    <linearGradient id="solirDarkBg" x1="32" y1="2" x2="32" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#28292D" />
+      <stop offset="0.5" stop-color="#191A1D" />
+      <stop offset="1" stop-color="#111113" />
+    </linearGradient>
+  </defs>
+  <rect class="bg-light" x="2" y="2" width="60" height="60" rx="14.5" fill="url(#solirLightBg)" />
+  <rect class="bg-dark" x="2" y="2" width="60" height="60" rx="14.5" fill="url(#solirDarkBg)" />
+  <rect class="rim" x="2.75" y="2.75" width="58.5" height="58.5" rx="13.75" stroke-width="1.5" />
+  <g class="mark" transform="translate(12 12) scale(1.6667)">
+    <path d="M19.2 7.7 12 3.3 4.8 7.7v3.6l6.5 3.9v-3.5L7.9 9.6 12 7.1l4.1 2.5z" />
+    <path d="M4.8 16.3 12 20.7l7.2-4.4v-3.6l-6.5-3.9v3.5l3.4 2.1-4.1 2.5-4.1-2.5z" />
+  </g>
+</svg>

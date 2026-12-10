@@ -1,0 +1,3 @@
+@import "@solir/ui-react/styles.css";
+@source "../../../packages/ui-react/src/**/*.{ts,tsx}";
+@source "./**/*.{ts,tsx}";

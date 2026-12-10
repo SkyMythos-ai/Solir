@@ -1,0 +1,83 @@
+syntax = "proto3";
+
+package solir.clef.v1;
+
+option go_package = "github.com/SkyMythos-ai/skybot/internal/clef/pb;clefpb";
+
+enum PermissionMode {
+  PERMISSION_MODE_UNSPECIFIED = 0;
+  PERMISSION_MODE_STRICT = 1;
+  PERMISSION_MODE_STANDARD = 2;
+  PERMISSION_MODE_AUTO = 3;
+}
+
+enum RiskLevel {
+  RISK_LEVEL_UNSPECIFIED = 0;
+  RISK_LEVEL_HIGH = 1;
+  RISK_LEVEL_CRITICAL = 2;
+}
+
+enum GrantScope {
+  GRANT_SCOPE_UNSPECIFIED = 0;
+  GRANT_SCOPE_ONCE = 1;
+  GRANT_SCOPE_PROJECT = 2;
+  GRANT_SCOPE_DENY = 3;
+}
+
+enum ApprovalKind {
+  APPROVAL_KIND_UNSPECIFIED = 0;
+  APPROVAL_KIND_RUN_ACTION = 1;
+  APPROVAL_KIND_PATH_ACCESS = 2;
+  APPROVAL_KIND_DOMAIN_ACCESS = 3;
+  APPROVAL_KIND_TOOL_INSTALL = 4;
+}
+
+enum ApprovalStatus {
+  APPROVAL_STATUS_UNSPECIFIED = 0;
+  APPROVAL_STATUS_PENDING = 1;
+  APPROVAL_STATUS_APPROVED = 2;
+  APPROVAL_STATUS_REJECTED = 3;
+}
+
+message ApprovalRequest {
+  string approval_id = 1;
+  string run_id = 2;
+  string session_id = 3;
+  string project_id = 4;
+  ApprovalKind kind = 5;
+  RiskLevel risk_level = 6;
+  string challenge_hash = 7;
+  string nonce = 8;
+  uint32 text_key_index = 9;
+  repeated string text_args = 10;
+  string target_resource = 11;
+  string impact_scope = 12;
+  bool allow_remember_for_project = 13;
+  int64 expires_at_unix = 14;
+}
+
+message ApprovalReply {
+  string approval_id = 1;
+  GrantScope grant_scope = 2;
+  string public_key_hex = 3;
+  string signature_hex = 4;
+  string actor = 5;
+  string comment = 6;
+}
+
+message ApprovalRecord {
+  string approval_id = 1;
+  string run_id = 2;
+  string session_id = 3;
+  string project_id = 4;
+  ApprovalKind kind = 5;
+  RiskLevel risk_level = 6;
+  string title = 7;
+  string action = 8;
+  string impact_scope = 9;
+  string channel = 10;
+  ApprovalStatus status = 11;
+  GrantScope grant_scope = 12;
+  string server_stamp_hex = 13;
+  string created_at = 14;
+}

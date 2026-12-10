@@ -1,0 +1,105 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "react", "jsx-a11y", "import", "oxc", "unicorn"],
+  "jsPlugins": ["./scripts/oxlint-stave-plugin.mjs"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn"
+  },
+  "ignorePatterns": [
+    "**/node_modules/**",
+    "packages/protocol/src/generated/**",
+    "packages/i18n/src/generated/**",
+    "packages/ui-react/src/primitives/dev-liquid-glass/**",
+    "internal/web/static/**",
+    "design/**",
+    "dist/**",
+    "target/**",
+    "desktop/**"
+  ],
+  "rules": {
+    "complexity": ["error", { "max": 10 }],
+    "max-depth": ["error", 2],
+    "max-params": ["error", 4],
+    "no-else-return": "error",
+    "eslint/no-nested-ternary": "error",
+    "no-unneeded-ternary": "error",
+    "stave/no-logic-ternary": "error",
+    "max-lines-per-function": [
+      "error",
+      { "max": 95, "skipBlankLines": true, "skipComments": true }
+    ],
+    "max-lines": [
+      "error",
+      { "max": 260, "skipBlankLines": true, "skipComments": true }
+    ],
+    "typescript/no-explicit-any": "error",
+    "import/no-cycle": "error",
+    "import/no-unassigned-import": ["error", { "allow": ["**/*.css"] }],
+    "react/react-in-jsx-scope": "off",
+    "unicorn/no-null": "off",
+    "no-unused-vars": ["error", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }]
+  },
+  "overrides": [
+    {
+      "files": [
+        "packages/ui-react/src/components/**/*.{ts,tsx}",
+        "apps/web/src/main.tsx"
+      ],
+      "rules": {
+        "stave/no-switch": "error",
+        "stave/no-hardcoded-ui-copy": "error",
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "react",
+                "importNames": ["useEffect", "useLayoutEffect"],
+                "message": "INV-06: useEffect/useLayoutEffect is banned in product React code. Use inline derived values (React Compiler), useSyncExternalStore via useBlock/useSlice, dispatch(intent), React 19 ref cleanups, or key-based remounting."
+              }
+            ]
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "setTimeout",
+            "message": "INV-06: setTimeout is banned in product React code. Use the cancellable Stave Scheduler inside packages/stave."
+          },
+          {
+            "name": "setInterval",
+            "message": "INV-06: setInterval is banned in product React code. Use the cancellable Stave Scheduler inside packages/stave."
+          },
+          {
+            "name": "requestAnimationFrame",
+            "message": "INV-06: requestAnimationFrame is banned in product React code. Use CSS transitions/animations or a white-listed primitive."
+          },
+          {
+            "name": "fetch",
+            "message": "INV-01: Direct fetch() is banned in UI components. Dispatch a Stave AppIntent via useDispatch()."
+          },
+          {
+            "name": "WebSocket",
+            "message": "INV-01: Direct WebSocket is banned in UI components. Consume causal streams via Stave Transport."
+          },
+          {
+            "name": "localStorage",
+            "message": "INV-01: Direct localStorage is banned in UI components. Persist state via Stave StorageModule."
+          },
+          {
+            "name": "indexedDB",
+            "message": "INV-01: Direct indexedDB is banned in UI components. Persist state via Stave StorageModule."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["**/*.test.{ts,tsx}"],
+      "rules": {
+        "max-lines-per-function": "off",
+        "max-lines": "off"
+      }
+    }
+  ]
+}

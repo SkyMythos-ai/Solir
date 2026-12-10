@@ -1,0 +1,115 @@
+import type { HostShellProjection } from "@solir/native-spec";
+import { deriveSessionOverview, type StaveState } from "@solir/stave";
+
+function buildCatalogProjection(state: StaveState) {
+  const overview = deriveSessionOverview(state);
+  return {
+    clis: state.clis.map((c) => ({
+      id: c.id,
+      name: c.name,
+      found: c.found,
+      defaultModel: c.defaultModel,
+      models: c.models,
+      defaultEffort: c.defaultEffort,
+      effortLevels: c.effortLevels,
+      modelEffortLevels: c.modelEffortLevels,
+    })),
+    skills: state.skills.map((sk) => ({
+      id: sk.id,
+      name: sk.name,
+      desc: sk.desc,
+      source: sk.source,
+      enabled: sk.enabled,
+    })),
+    mcpServers: state.mcpServers.map((m) => ({
+      id: m.id,
+      name: m.name,
+      sourceType: m.sourceType,
+      command: m.command,
+      url: m.url,
+      enabled: m.enabled,
+      source: m.source,
+    })),
+    sideChatMessages: state.sideChatBlocks.map((b) => ({
+      id: b.id,
+      role: b.role,
+      content: b.content,
+      streaming: b.streaming,
+    })),
+    sessionThreads: overview.threads.map((th) => ({
+      id: th.id,
+      title: th.title,
+      cli: th.cli,
+      employeeName: th.employeeName,
+      branch: th.branch,
+      status: th.status,
+      diffSummary: th.diffSummary,
+      diffFileCount: th.diffFileCount,
+      added: th.added,
+      deleted: th.deleted,
+      output: th.output,
+      prompt: th.prompt,
+      error: th.error,
+      updatedAt: th.updatedAt,
+    })),
+    sessionMcpUsage: overview.mcpUsage,
+  };
+}
+
+export function buildHostProjection(state: StaveState): HostShellProjection {
+  return {
+    activeTab: state.activeTab,
+    activeSessionId: state.activeSessionId,
+    activeProjectId: state.activeProjectId,
+    selectedCli: state.selectedCli,
+    selectedModel: state.selectedModel,
+    selectedEffort: state.selectedEffort,
+    composerAttachments: [...state.composerAttachments],
+    composerMountedSkills: [...state.composerMountedSkills],
+    composerMountedMcps: [...state.composerMountedMcps],
+    themePreference: state.themePreference,
+    locale: state.resolvedLocale,
+    runtimeMode: state.runtimeMode,
+    sidebarOpenDesktop: state.sidebarOpenDesktop,
+    workbenchOpen: state.workbenchOpen,
+    workbenchTab: state.workbenchTab,
+    sideChatOpen: state.sideChatOpen,
+    activeApprovalModalId: state.activeApprovalModalId,
+    hasWebModalOpen: state.spotlightOpen || state.newProjectDialogOpen,
+    isStreaming: state.isStreaming,
+    sessions: state.sessions
+      .filter((s) => !s.archived)
+      .map((s) => ({
+        id: s.id,
+        title: s.title,
+        cli: s.cli,
+        pendingApproval: s.pendingApproval,
+      })),
+    projects: state.projects
+      .filter((p) => !p.archived)
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        dir: p.dir,
+        dirs: p.dirs,
+        branch: p.branch,
+      })),
+    approvals: Object.values(state.approvalsById).map((a) => ({
+      id: a.id,
+      taskId: a.taskId,
+      title: a.title,
+      action: a.action,
+      impactScope: a.impactScope,
+      channel: a.channel,
+      status: a.status,
+    })),
+    diffs: state.diffs.map((d) => ({ path: d.path, added: d.added, deleted: d.deleted })),
+    files: state.files.map((f) => ({ path: f.path, name: f.name, kind: f.kind })),
+    ...buildCatalogProjection(state),
+    p2p: {
+      transport: state.p2p.transport,
+      pqcHandshake: state.p2p.pqcHandshake,
+      centralizedCloud: Boolean(state.p2p.byoRelayUrl),
+    },
+  };
+}

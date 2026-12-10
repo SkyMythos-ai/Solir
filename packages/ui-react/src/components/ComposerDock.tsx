@@ -1,0 +1,179 @@
+import { useState, type FormEvent, type KeyboardEvent } from "react";
+import type { MCPServerInfo, SkillInfo } from "@solir/protocol";
+import { useI18n } from "../i18n";
+import { useDispatch, useSlice } from "../primitives/StaveContext";
+import { LiquidGlassSurface } from "../primitives/LiquidGlassSurface";
+import { Textarea } from "./ui/primitives";
+import { ComposerContextStrip } from "./ComposerContextStrip";
+import { AttachmentPills } from "./ComposerControls";
+import { ComposerToolbar } from "./ComposerDockChrome";
+import {
+  ComposerSlashMenu,
+  extractTrailingSlashQuery,
+  filterSlashItems,
+  handleSlashNavKey,
+  MountedCapabilityPills,
+  stripTrailingSlashToken,
+  type SlashItem,
+} from "./ComposerSlashMenu";
+
+function resolveSlashQuery(
+  inlineQuery: string | null,
+  dismissedDraft: string | null,
+  draft: string
+) {
+  if (inlineQuery !== null && dismissedDraft !== draft) return inlineQuery;
+  return null;
+}
+
+function resolveSlashItems(
+  slashQuery: string | null,
+  skills: readonly SkillInfo[],
+  mcps: readonly MCPServerInfo[]
+) {
+  if (slashQuery === null) return [];
+  return filterSlashItems(slashQuery, skills, mcps);
+}
+
+function resolveToggleKind(kind: SlashItem["kind"]): "composer.toggleSkill" | "composer.toggleMcp" {
+  if (kind === "skill") return "composer.toggleSkill";
+  return "composer.toggleMcp";
+}
+
+function useComposerController() {
+  const dispatch = useDispatch();
+  const activeSessionId = useSlice((s) => s.activeSessionId);
+  const selectedCli = useSlice((s) => s.selectedCli);
+  const selectedModel = useSlice((s) => s.selectedModel);
+  const selectedEffort = useSlice((s) => s.selectedEffort);
+  const attachments = useSlice((s) => s.composerAttachments);
+  const mountedSkills = useSlice((s) => s.composerMountedSkills);
+  const mountedMcps = useSlice((s) => s.composerMountedMcps);
+  const skills = useSlice((s) => s.skills);
+  const mcps = useSlice((s) => s.mcpServers);
+  const isStreaming = useSlice((s) => s.isStreaming);
+  const [draft, setDraft] = useState("");
+  const [dismissedDraft, setDismissedDraft] = useState<string | null>(null);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+
+  const inlineQuery = extractTrailingSlashQuery(draft);
+  const slashQuery = resolveSlashQuery(inlineQuery, dismissedDraft, draft);
+  const slashItems = resolveSlashItems(slashQuery, skills, mcps);
+
+  const dismissSlash = () => {
+    setDismissedDraft(draft);
+  };
+
+  const selectSlashEntry = (entry: SlashItem) => {
+    if (inlineQuery !== null) setDraft(stripTrailingSlashToken(draft));
+    setDismissedDraft(null);
+    setSelectedIndex(0);
+    void dispatch({ kind: resolveToggleKind(entry.kind), name: entry.item.name });
+  };
+
+  const submitPrompt = () => {
+    const trimmed = draft.trim();
+    if (!trimmed || isStreaming) return;
+    setDraft("");
+    setDismissedDraft(null);
+    void dispatch({
+      kind: "chat.send",
+      sessionId: activeSessionId,
+      prompt: trimmed,
+      cli: selectedCli,
+      model: selectedModel,
+      effort: selectedEffort,
+      attachments,
+      mountedSkills,
+      mountedMcps,
+      idempotencyKey: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    });
+  };
+
+  return {
+    draft,
+    isStreaming,
+    slashQuery,
+    slashItems,
+    selectedIndex,
+    dismissSlash,
+    selectSlashEntry,
+    submitPrompt,
+    onDraftChange: (val: string) => {
+      setDraft(val);
+      setSelectedIndex(0);
+    },
+    onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => {
+      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+      if (
+        slashQuery !== null &&
+        handleSlashNavKey({
+          key: event.key,
+          items: slashItems,
+          selectedIndex,
+          setSelectedIndex,
+          onPick: selectSlashEntry,
+          onDismiss: dismissSlash,
+        })
+      ) {
+        return event.preventDefault();
+      }
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        submitPrompt();
+      }
+    },
+  };
+}
+
+export function ComposerDock() {
+  const { t } = useI18n();
+  const c = useComposerController();
+
+  return (
+    <div className="pointer-events-none sticky bottom-0 z-20 px-6 pt-2 pb-3 sm:pb-4">
+      <div className="pointer-events-auto mx-auto w-full max-w-[700px]">
+        {c.slashQuery !== null ? (
+          <ComposerSlashMenu
+            query={c.slashQuery}
+            items={c.slashItems}
+            selectedIndex={c.selectedIndex}
+            onSelect={c.selectSlashEntry}
+            onDismiss={c.dismissSlash}
+          />
+        ) : null}
+        <LiquidGlassSurface cornerRadius={22} blur={5} tint={0.78} contentClassName="p-1.5">
+          <ComposerContextStrip />
+          <div className="rounded-[17px] border border-border/75 bg-card/55 p-2 sm:p-2.5">
+            <form
+              onSubmit={(e: FormEvent<HTMLFormElement>) => {
+                e.preventDefault();
+                c.submitPrompt();
+              }}
+              className="space-y-2"
+            >
+              <MountedCapabilityPills />
+              <AttachmentPills />
+              <label htmlFor="solir-composer-input" className="sr-only">
+                {t("composer.placeholder")}
+              </label>
+              <Textarea
+                id="solir-composer-input"
+                rows={2}
+                value={c.draft}
+                onChange={(e) => c.onDraftChange(e.target.value)}
+                onKeyDown={c.onKeyDown}
+                placeholder={t("composer.placeholder")}
+                className="max-h-36 min-h-[44px] px-1.5 py-0.5 text-[14px]"
+              />
+              <ComposerToolbar
+                canSend={c.draft.trim().length > 0 && !c.isStreaming}
+                isStreaming={c.isStreaming}
+              />
+            </form>
+          </div>
+        </LiquidGlassSurface>
+      </div>
+    </div>
+  );
+}

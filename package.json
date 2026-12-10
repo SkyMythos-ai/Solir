@@ -1,0 +1,42 @@
+{
+  "name": "solir-monorepo",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "packageManager": "pnpm@9.15.9",
+  "scripts": {
+    "dev": "pnpm --filter @solir/canvas dev",
+    "build": "pnpm --filter @solir/canvas build && cp design/dist-demo/index.html design/macos-liquid-glass-demo.html && rm -rf design/dist-demo && pnpm --filter @solir/canvas build:embed",
+    "typecheck": "pnpm -r typecheck",
+    "fmt": "oxfmt --write -c .oxfmtrc.json packages/protocol/src packages/native-spec/src packages/i18n/src packages/stave/src packages/ui-react/src apps/canvas/src",
+    "fmt:check": "oxfmt --check -c .oxfmtrc.json packages/protocol/src packages/native-spec/src packages/i18n/src packages/stave/src packages/ui-react/src apps/canvas/src",
+    "lint:stave": "node scripts/check-ts-no-escape.mjs && node scripts/test-oxlint-stave-plugin.mjs && oxlint --deny-warnings -c .oxlintrc.json packages/protocol/src packages/native-spec/src packages/i18n/src packages/stave/src packages/ui-react/src apps/canvas/src",
+    "depcruise": "depcruise packages apps/canvas/src --config .dependency-cruiser.cjs",
+    "codegen:proto": "buf lint && buf generate",
+    "codegen:i18n": "node scripts/generate-i18n.mjs",
+    "codegen:check": "buf lint && node scripts/check-native-spec.mjs && node scripts/generate-i18n.mjs --check && node scripts/check-i18n.mjs",
+    "check:prod-glass": "node scripts/check-prod-no-dev-glass.mjs && node scripts/check-prod-no-mock.mjs",
+    "test:stave": "vitest run",
+    "check:stave": "pnpm codegen:check && pnpm depcruise && pnpm fmt:check && pnpm lint:stave && pnpm typecheck && pnpm test:stave && pnpm build && pnpm check:prod-glass"
+  },
+  "devDependencies": {
+    "@bufbuild/protoc-gen-es": "^2.17.0",
+    "@hey-api/openapi-ts": "^0.99.0",
+    "@testing-library/react": "^16.2.0",
+    "@types/node": "^22.13.4",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "babel-plugin-react-compiler": "^1.0.0",
+    "dependency-cruiser": "^16.10.0",
+    "jsdom": "^26.0.0",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vite-plugin-singlefile": "^2.2.0",
+    "vitest": "^3.0.7"
+  }
+}

@@ -1,0 +1,350 @@
+syntax = "proto3";
+
+package solir.clef.v1;
+
+import "solir/clef/v1/approvals.proto";
+import "solir/clef/v1/sandbox.proto";
+import "solir/clef/v1/sessions.proto";
+import "solir/clef/v1/tools.proto";
+
+option go_package = "github.com/SkyMythos-ai/skybot/internal/clef/pb;clefpb";
+
+message Project {
+  string id = 1;
+  string name = 2;
+  string dir = 3;
+  string branch = 4;
+  string coordinator_tool = 5;
+  bool is_git_repo = 6;
+  bool archived = 7;
+  repeated string dirs = 8;
+}
+
+message CreateProjectRequest {
+  string name = 1;
+  string dir = 2;
+  string coordinator_tool = 3;
+  repeated string dirs = 4;
+}
+
+message DeleteProjectRequest {
+  string project_id = 1;
+}
+
+message SetProjectArchivedRequest {
+  string project_id = 1;
+  bool archived = 2;
+}
+
+message SessionThread {
+  string id = 1;
+  string title = 2;
+  string cli = 3;
+  string employee_name = 4;
+  string worktree_path = 5;
+  string worktree_mode = 6;
+  string branch = 7;
+  string status = 8;
+  string review_state = 9;
+  string diff_summary = 10;
+  int32 diff_file_count = 11;
+  int32 added = 12;
+  int32 deleted = 13;
+  string prompt = 14;
+  string output = 15;
+  string error = 16;
+  int32 exit_code = 17;
+  string updated_at = 18;
+}
+
+message ListThreadsRequest {
+  string project_id = 1;
+}
+
+message ListThreadsResponse {
+  string project_id = 1;
+  repeated SessionThread threads = 2;
+}
+
+message EffortList {
+  repeated string levels = 1;
+}
+
+message CliRuntimeInfo {
+  string id = 1;
+  string name = 2;
+  string cmd = 3;
+  string path = 4;
+  string ver = 5;
+  string auth = 6;
+  string role_hint = 7;
+  string default_model = 8;
+  repeated string models = 9;
+  string default_effort = 10;
+  repeated string effort_levels = 11;
+  map<string, EffortList> model_effort_levels = 12;
+  string mode = 13;
+  string provider_id = 14;
+  string provider_name = 15;
+  bool supports_maas = 16;
+  bool enabled = 17;
+  string ping = 18;
+  bool found = 19;
+}
+
+message SkillInfo {
+  string id = 1;
+  string name = 2;
+  string short_code = 3;
+  repeated string dirs = 4;
+  string source = 5;
+  bool installed = 6;
+  bool enabled = 7;
+  repeated string cli_sync = 8;
+  string trigger = 9;
+  repeated string rules = 10;
+  repeated string bound_employees = 11;
+  string desc = 12;
+}
+
+message McpServerInfo {
+  string id = 1;
+  string name = 2;
+  string source_type = 3;
+  string command = 4;
+  repeated string args = 5;
+  string url = 6;
+  bool enabled = 7;
+  string source = 8;
+  string dir = 9;
+}
+
+message MaasModel {
+  string id = 1;
+  string name = 2;
+  string family = 3;
+  int64 context_window = 4;
+  repeated string protocols = 5;
+}
+
+message MaasProvider {
+  string id = 1;
+  string name = 2;
+  string base_url = 3;
+  string api_key_preview = 4;
+  bool has_api_key = 5;
+  string connector_type = 6;
+  string gateway_kind = 7;
+  bool enabled = 8;
+  repeated MaasModel models = 9;
+  map<string, EffortList> cli_assignments = 10;
+  map<string, string> model_protocols = 11;
+  string last_synced_at = 12;
+  string last_error = 13;
+}
+
+message MaasCliRouting {
+  string cli = 1;
+  string mode = 2;
+  string provider_id = 3;
+  string provider_name = 4;
+  string default_model = 5;
+}
+
+message MaasState {
+  repeated MaasProvider providers = 1;
+  map<string, MaasCliRouting> cli_routing = 2;
+}
+
+message UpsertMaasProviderRequest {
+  string id = 1;
+  string name = 2;
+  string base_url = 3;
+  string api_key = 4;
+  string connector_type = 5;
+  string gateway_kind = 6;
+  bool enabled = 7;
+  bool auto_sync = 8;
+}
+
+message SyncMaasProviderRequest {
+  string provider_id = 1;
+  bool reset_assignments = 2;
+}
+
+message UpdateMaasAssignmentsRequest {
+  string provider_id = 1;
+  map<string, EffortList> cli_assignments = 2;
+  map<string, string> model_protocols = 3;
+}
+
+message SetMaasProviderEnabledRequest {
+  string provider_id = 1;
+  bool enabled = 2;
+}
+
+message DeleteMaasProviderRequest {
+  string provider_id = 1;
+}
+
+message SetMaasCliRoutingRequest {
+  string cli = 1;
+  string mode = 2;
+  string provider_id = 3;
+  string default_model = 4;
+}
+
+message DiffFile {
+  string path = 1;
+  int32 added = 2;
+  int32 deleted = 3;
+  string patch = 4;
+}
+
+message ProjectDiffRequest {
+  string project_id = 1;
+  string session_id = 2;
+}
+
+message ProjectDiffResponse {
+  string project_id = 1;
+  repeated DiffFile files = 2;
+}
+
+message FileNode {
+  string path = 1;
+  string name = 2;
+  bool is_dir = 3;
+  int64 size = 4;
+  string language = 5;
+}
+
+message ListFilesRequest {
+  string project_id = 1;
+  string rel_path = 2;
+}
+
+message ListFilesResponse {
+  repeated FileNode files = 1;
+}
+
+message ReadFileRequest {
+  string project_id = 1;
+  string rel_path = 2;
+}
+
+message ReadFileResponse {
+  string rel_path = 1;
+  string content = 2;
+  string revision = 3;
+}
+
+message WriteFileRequest {
+  string project_id = 1;
+  string rel_path = 2;
+  string content = 3;
+  string expected_revision = 4;
+}
+
+message WriteFileResponse {
+  string revision = 1;
+}
+
+message AgentProfile {
+  string id = 1;
+  string name = 2;
+  string role = 3;
+  string description = 4;
+  string default_tool_id = 5;
+  string system_prompt = 6;
+  int32 completed_count = 7;
+}
+
+message ListProfilesRequest {}
+
+message ListProfilesResponse {
+  repeated AgentProfile profiles = 1;
+}
+
+message Automation {
+  string id = 1;
+  string name = 2;
+  string project_id = 3;
+  string tool_id = 4;
+  string prompt = 5;
+  string schedule = 6;
+  bool enabled = 7;
+  string last_run_at = 8;
+}
+
+message ListAutomationsRequest {}
+
+message ListAutomationsResponse {
+  repeated Automation automations = 1;
+}
+
+message RunAutomationRequest {
+  string automation_id = 1;
+}
+
+message BrowserStatus {
+  bool connected = 1;
+  string browser_name = 2;
+  string active_url = 3;
+  string page_title = 4;
+}
+
+message BrowserStatusRequest {}
+
+message BrowserActionRequest {
+  string action = 1;
+  string target = 2;
+  string value = 3;
+}
+
+message BrowserActionResponse {
+  bool ok = 1;
+  string detail = 2;
+  string screenshot_uri = 3;
+}
+
+message LocaleSettings {
+  string locale = 1;
+  int64 pref_seq = 2;
+}
+
+message SetPermissionModeRequest {
+  PermissionMode mode = 1;
+}
+
+message P2PStatus {
+  string product = 1;
+  string architecture = 2;
+  string transport = 3;
+  string mode = 4;
+  string byo_relay_url = 5;
+  string pqc_handshake = 6;
+  string pqc_updater = 7;
+  string node_id = 8;
+}
+
+message BootstrapRequest {}
+
+message BootstrapResponse {
+  int64 daemon_epoch = 1;
+  string daemon_public_key_hex = 2;
+  PermissionMode permission_mode = 3;
+  LocaleSettings locale = 4;
+  SandboxSettings sandbox = 5;
+  P2PStatus p2p = 6;
+  repeated Project projects = 7;
+  repeated Session sessions = 8;
+  repeated AgentProfile profiles = 9;
+  repeated ToolEntry tools = 10;
+  repeated ApprovalRecord approvals = 11;
+  repeated StreamBlock initial_blocks = 12;
+  repeated CliRuntimeInfo clis = 13;
+  repeated SkillInfo skills = 14;
+  repeated McpServerInfo mcp_servers = 15;
+  MaasState maas = 16;
+}

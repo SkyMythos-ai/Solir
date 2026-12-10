@@ -1,0 +1,176 @@
+package clef
+
+import (
+	clefpb "github.com/SkyMythos-ai/skybot/internal/clef/pb"
+	"github.com/SkyMythos-ai/skybot/internal/sandbox"
+	"github.com/SkyMythos-ai/skybot/internal/tools"
+)
+
+func sandboxPolicyToPB(snap sandbox.PersistedPolicy, userHome string) *clefpb.SandboxSettings {
+	layout, _ := sandbox.NewLayout(snap.RootPath)
+	homePath := ""
+	if layout != nil {
+		homePath = layout.ProfileHome(snap.ActiveProfileID)
+	}
+	grants := make([]*clefpb.PathGrant, 0, len(snap.PathGrants))
+	for _, g := range snap.PathGrants {
+		grants = append(grants, &clefpb.PathGrant{
+			Path:      g.Path,
+			Access:    accessToPB(g.Access),
+			Scope:     grantScopeToPB(g.Scope),
+			ProjectId: g.ProjectID,
+		})
+	}
+	domains := make([]*clefpb.DomainRule, 0, len(snap.DomainRules))
+	for _, d := range snap.DomainRules {
+		domains = append(domains, &clefpb.DomainRule{
+			Host:      d.Host,
+			Scope:     grantScopeToPB(d.Scope),
+			ProjectId: d.ProjectID,
+		})
+	}
+	return &clefpb.SandboxSettings{
+		RootPath:        snap.RootPath,
+		IsCustomRoot:    snap.IsCustomRoot,
+		Driver:          clefpb.SandboxDriverKind_SANDBOX_DRIVER_KIND_OS_NATIVE,
+		ActiveProfileId: snap.ActiveProfileID,
+		Profiles: []*clefpb.SandboxProfile{
+			{Id: snap.ActiveProfileID, Name: "Default", HomePath: homePath},
+		},
+		PathGrants:     grants,
+		DomainRules:    domains,
+		DefaultDomains: append([]string(nil), sandbox.DefaultAllowedDomains...),
+		ProtectedPaths: sandbox.ProtectedPathsForHome(userHome),
+		Discovery: &clefpb.DiscoveryAccess{
+			AllowPathScan:  snap.Discovery.AllowPathScan,
+			AllowAuthCheck: snap.Discovery.AllowAuthCheck,
+			GrantedAtUnix:  snap.Discovery.GrantedAtUnix,
+		},
+	}
+}
+
+func toolListToPB(res tools.ListResult) *clefpb.ListToolsResponse {
+	out := make([]*clefpb.ToolEntry, 0, len(res.Tools))
+	for _, entry := range res.Tools {
+		methods := make([]*clefpb.InstallMethod, 0, len(entry.InstallMethods))
+		for _, m := range entry.InstallMethods {
+			methods = append(methods, &clefpb.InstallMethod{
+				Kind:      installMethodToPB(m.Kind),
+				Label:     m.Label,
+				Command:   m.Command,
+				Available: m.Available,
+			})
+		}
+		out = append(out, &clefpb.ToolEntry{
+			Id:             entry.ID,
+			Name:           entry.Name,
+			Installed:      entry.Installed,
+			Source:         toolSourceToPB(entry.Source),
+			BinaryPath:     entry.BinaryPath,
+			CustomPath:     entry.CustomPath,
+			Version:        entry.Version,
+			Authenticated:  entry.Authenticated,
+			LoginHint:      entry.LoginHint,
+			InstallMethods: methods,
+		})
+	}
+	return &clefpb.ListToolsResponse{
+		Tools:            out,
+		DiscoveryEnabled: res.DiscoveryEnabled,
+		MiseDetected:     res.MiseDetected,
+	}
+}
+
+func accessToPB(m sandbox.AccessMode) clefpb.PathAccessMode {
+	if m == sandbox.AccessReadWrite {
+		return clefpb.PathAccessMode_PATH_ACCESS_MODE_READ_WRITE
+	}
+	return clefpb.PathAccessMode_PATH_ACCESS_MODE_READ_ONLY
+}
+
+func accessFromPB(m clefpb.PathAccessMode) sandbox.AccessMode {
+	if m == clefpb.PathAccessMode_PATH_ACCESS_MODE_READ_WRITE {
+		return sandbox.AccessReadWrite
+	}
+	return sandbox.AccessReadOnly
+}
+
+func grantScopeToPB(s sandbox.GrantScope) clefpb.GrantScope {
+	switch s {
+	case sandbox.ScopeOnce:
+		return clefpb.GrantScope_GRANT_SCOPE_ONCE
+	case sandbox.ScopeProject:
+		return clefpb.GrantScope_GRANT_SCOPE_PROJECT
+	default:
+		return clefpb.GrantScope_GRANT_SCOPE_DENY
+	}
+}
+
+func grantScopeFromPB(s clefpb.GrantScope) sandbox.GrantScope {
+	switch s {
+	case clefpb.GrantScope_GRANT_SCOPE_ONCE:
+		return sandbox.ScopeOnce
+	case clefpb.GrantScope_GRANT_SCOPE_PROJECT:
+		return sandbox.ScopeProject
+	default:
+		return sandbox.ScopeDeny
+	}
+}
+
+func grantScopeName(s clefpb.GrantScope) string {
+	switch s {
+	case clefpb.GrantScope_GRANT_SCOPE_ONCE:
+		return "once"
+	case clefpb.GrantScope_GRANT_SCOPE_PROJECT:
+		return "project"
+	default:
+		return "deny"
+	}
+}
+
+func toolSourceToPB(src tools.ToolSource) clefpb.ToolSource {
+	switch src {
+	case tools.SourceSandbox:
+		return clefpb.ToolSource_TOOL_SOURCE_SANDBOX
+	case tools.SourceHost:
+		return clefpb.ToolSource_TOOL_SOURCE_HOST
+	case tools.SourceCustomPath:
+		return clefpb.ToolSource_TOOL_SOURCE_CUSTOM_PATH
+	default:
+		return clefpb.ToolSource_TOOL_SOURCE_NONE
+	}
+}
+
+func installMethodToPB(k tools.InstallMethodKind) clefpb.InstallMethodKind {
+	switch k {
+	case tools.MethodOfficialBinary:
+		return clefpb.InstallMethodKind_INSTALL_METHOD_KIND_OFFICIAL_BINARY
+	case tools.MethodMise:
+		return clefpb.InstallMethodKind_INSTALL_METHOD_KIND_MISE
+	case tools.MethodHomebrew:
+		return clefpb.InstallMethodKind_INSTALL_METHOD_KIND_HOMEBREW
+	case tools.MethodNPM:
+		return clefpb.InstallMethodKind_INSTALL_METHOD_KIND_NPM
+	case tools.MethodCargo:
+		return clefpb.InstallMethodKind_INSTALL_METHOD_KIND_CARGO
+	default:
+		return clefpb.InstallMethodKind_INSTALL_METHOD_KIND_UNSPECIFIED
+	}
+}
+
+func installMethodFromPB(k clefpb.InstallMethodKind) tools.InstallMethodKind {
+	switch k {
+	case clefpb.InstallMethodKind_INSTALL_METHOD_KIND_OFFICIAL_BINARY:
+		return tools.MethodOfficialBinary
+	case clefpb.InstallMethodKind_INSTALL_METHOD_KIND_MISE:
+		return tools.MethodMise
+	case clefpb.InstallMethodKind_INSTALL_METHOD_KIND_HOMEBREW:
+		return tools.MethodHomebrew
+	case clefpb.InstallMethodKind_INSTALL_METHOD_KIND_NPM:
+		return tools.MethodNPM
+	case clefpb.InstallMethodKind_INSTALL_METHOD_KIND_CARGO:
+		return tools.MethodCargo
+	default:
+		return ""
+	}
+}

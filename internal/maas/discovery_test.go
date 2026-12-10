@@ -1,0 +1,206 @@
+package maas
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"testing"
+)
+
+func TestNormalizeBaseURL(t *testing.T) {
+	cases := []struct {
+		in       string
+		wantRoot string
+		wantV1   string
+		wantErr  bool
+	}{
+		{"https://maas.example.com", "https://maas.example.com", "https://maas.example.com/v1", false},
+		{"https://maas.example.com/", "https://maas.example.com", "https://maas.example.com/v1", false},
+		{"https://maas.example.com/v1", "https://maas.example.com", "https://maas.example.com/v1", false},
+		{"https://maas.example.com/v1/", "https://maas.example.com", "https://maas.example.com/v1", false},
+		{"http://127.0.0.1:8080/gw/v1/", "http://127.0.0.1:8080/gw", "http://127.0.0.1:8080/gw/v1", false},
+		{"", "", "", true},
+		{"ftp://example.com", "", "", true},
+	}
+
+	for _, tc := range cases {
+		root, v1, err := NormalizeBaseURL(tc.in)
+		if (err != nil) != tc.wantErr {
+			t.Fatalf("NormalizeBaseURL(%q) err=%v, wantErr=%v", tc.in, err, tc.wantErr)
+		}
+		if root != tc.wantRoot || v1 != tc.wantV1 {
+			t.Fatalf("NormalizeBaseURL(%q) = (%q, %q), want (%q, %q)", tc.in, root, v1, tc.wantRoot, tc.wantV1)
+		}
+	}
+}
+
+func TestFetchModelsAndAutoClassification_APIGO(t *testing.T) {
+	var seenAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+		seenAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"object": "list",
+			"data": [
+				{
+					"id": "gpt-5.4",
+					"owned_by": "apigo.ai",
+					"capabilities": {"responses": true, "chat_completions": true, "anthropic_messages": false, "vision": true, "reasoning": true},
+					"context_window": 400000,
+					"max_output_tokens": 128000,
+					"modality_input": ["text", "image"]
+				},
+				{
+					"id": "claude-sonnet-4-6",
+					"owned_by": "apigo.ai",
+					"capabilities": {"responses": false, "chat_completions": true, "anthropic_messages": true, "reasoning": true},
+					"context_window": 200000,
+					"max_output_tokens": 64000
+				},
+				{
+					"id": "deepseek-v4-pro",
+					"owned_by": "apigo.ai",
+					"capabilities": {"responses": false, "chat_completions": true, "anthropic_messages": true},
+					"context_window": 1048576,
+					"max_output_tokens": 256000
+				},
+				{
+					"id": "text-embedding-3-large",
+					"owned_by": "apigo.ai",
+					"capabilities": {"embeddings": true}
+				}
+			]
+		}`))
+	}))
+	defer srv.Close()
+
+	kind, models, err := FetchModels(context.Background(), srv.Client(), srv.URL+"/v1", "sk-test-123", "auto")
+	if err != nil {
+		t.Fatalf("FetchModels error: %v", err)
+	}
+	if seenAuth != "Bearer sk-test-123" {
+		t.Fatalf("expected Bearer auth header, got %q", seenAuth)
+	}
+	if kind != "apigo" {
+		t.Fatalf("expected detectedKind=apigo, got %q", kind)
+	}
+	if len(models) != 3 {
+		t.Fatalf("expected 3 non-embedding models, got %d", len(models))
+	}
+
+	assigned := BuildAutoAssignments(kind, models, nil, false)
+	wantCodex := []string{"gpt-5.4"}
+	wantClaude := []string{"claude-sonnet-4-6", "deepseek-v4-pro"}
+	wantDsh := []string{"deepseek-v4-pro"}
+	wantPi := []string{"claude-sonnet-4-6", "deepseek-v4-pro", "gpt-5.4"}
+
+	if !reflect.DeepEqual(assigned["codex"], wantCodex) {
+		t.Fatalf("codex = %v, want %v", assigned["codex"], wantCodex)
+	}
+	if !reflect.DeepEqual(assigned["claude"], wantClaude) {
+		t.Fatalf("claude = %v, want %v", assigned["claude"], wantClaude)
+	}
+	if !reflect.DeepEqual(assigned["dsh"], wantDsh) {
+		t.Fatalf("dsh = %v, want %v", assigned["dsh"], wantDsh)
+	}
+	if !reflect.DeepEqual(assigned["pi"], wantPi) {
+		t.Fatalf("pi = %v, want %v", assigned["pi"], wantPi)
+	}
+
+	if api := ResolvePiAPI(models[0], ""); api != "anthropic-messages" {
+		t.Fatalf("claude ResolvePiAPI = %q, want anthropic-messages", api)
+	}
+	if api := ResolvePiAPI(models[2], ""); api != "openai-responses" {
+		t.Fatalf("gpt-5.4 ResolvePiAPI = %q, want openai-responses", api)
+	}
+}
+
+func TestFetchModelsAndManualPreservation_Generic(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"object": "list",
+			"data": [
+				{"id": "qwen3-coder", "owned_by": "vllm"},
+				{"id": "deepseek-chat", "owned_by": "deepseek"}
+			]
+		}`))
+	}))
+	defer srv.Close()
+
+	kind, models, err := FetchModels(context.Background(), srv.Client(), srv.URL, "sk-gen", "auto")
+	if err != nil {
+		t.Fatalf("FetchModels error: %v", err)
+	}
+	if kind != "generic" {
+		t.Fatalf("expected generic, got %q", kind)
+	}
+	assigned := BuildAutoAssignments(kind, models, nil, false)
+	if len(assigned["codex"]) != 0 || len(assigned["claude"]) != 0 {
+		t.Fatalf("expected empty codex/claude on generic auto-assign, got %+v", assigned)
+	}
+	if !reflect.DeepEqual(assigned["dsh"], []string{"deepseek-chat"}) {
+		t.Fatalf("expected deepseek-chat in dsh, got %v", assigned["dsh"])
+	}
+	if !reflect.DeepEqual(assigned["pi"], []string{"deepseek-chat", "qwen3-coder"}) {
+		t.Fatalf("expected all models in pi, got %v", assigned["pi"])
+	}
+
+	manual := map[string][]string{
+		"codex": {"qwen3-coder", "removed-model"},
+		"pi":    {"qwen3-coder"},
+	}
+	preserved := BuildAutoAssignments(kind, models, manual, true)
+	if !reflect.DeepEqual(preserved["codex"], []string{"qwen3-coder"}) {
+		t.Fatalf("expected preserved codex [qwen3-coder], got %v", preserved["codex"])
+	}
+}
+
+func TestFetchModels_SkyMythosProtocolsAndXAPIKeyRetry(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("x-api-key") != "sk-sky-999" {
+			http.Error(w, "missing x-api-key", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"models": [
+				{
+					"id": "gpt-5.4-codex",
+					"owned_by": "skymythos",
+					"supported_apis": ["/v1/responses", "chat"],
+					"context_length": 256000,
+					"max_tokens": 32000
+				},
+				{
+					"id": "claude-sonnet-5",
+					"owned_by": "skymythos",
+					"endpoints": ["/v1/messages"],
+					"context_length": 200000
+				}
+			]
+		}`))
+	}))
+	defer srv.Close()
+
+	kind, models, err := FetchModels(context.Background(), srv.Client(), srv.URL, "sk-sky-999", "auto")
+	if err != nil {
+		t.Fatalf("FetchModels error: %v", err)
+	}
+	if kind != "apigo" {
+		t.Fatalf("expected structured protocol gateway detection (apigo), got %q", kind)
+	}
+	if len(models) != 2 {
+		t.Fatalf("expected 2 models, got %d", len(models))
+	}
+	if models[0].ContextWindow != 200000 || !models[0].HasProtocol(ProtoMessages) {
+		t.Fatalf("unexpected claude-sonnet-5 model: %+v", models[0])
+	}
+	if models[1].ContextWindow != 256000 || models[1].MaxOutputTokens != 32000 || !models[1].HasProtocol(ProtoResponses) {
+		t.Fatalf("unexpected gpt-5.4-codex model: %+v", models[1])
+	}
+}

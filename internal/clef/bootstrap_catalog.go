@@ -1,0 +1,117 @@
+package clef
+
+import (
+	"slices"
+
+	clefpb "github.com/SkyMythos-ai/skybot/internal/clef/pb"
+	"github.com/SkyMythos-ai/skybot/internal/localenv"
+	"github.com/SkyMythos-ai/skybot/internal/maas"
+	"github.com/SkyMythos-ai/skybot/internal/tools"
+)
+
+func (g *Gateway) buildBootstrapCLIs(toolList []tools.ToolEntry) []*clefpb.CliRuntimeInfo {
+	byID := make(map[string]tools.ToolEntry, len(toolList))
+	for _, t := range toolList {
+		byID[t.ID] = t
+	}
+	orderedIDs := []string{"claude", "codex", "gemini", "pi", "dsh", "agy", "qwen", "opencode", "grok"}
+	g.stateMu.RLock()
+	defer g.stateMu.RUnlock()
+
+	out := make([]*clefpb.CliRuntimeInfo, 0, len(orderedIDs))
+	for _, id := range orderedIDs {
+		entry := byID[id]
+		cat := tools.CatalogForCLI(id)
+		name := entry.Name
+		if name == "" {
+			name = id
+		}
+		pb := &clefpb.CliRuntimeInfo{
+			Id:                id,
+			Name:              name,
+			Cmd:               id,
+			Path:              entry.BinaryPath,
+			Ver:               entry.Version,
+			DefaultModel:      cat.DefaultModel,
+			Models:            append([]string(nil), cat.Models...),
+			DefaultEffort:     cat.DefaultEffort,
+			EffortLevels:      append([]string(nil), cat.EffortLevels...),
+			ModelEffortLevels: toEffortListMap(cat.ModelEffortLevels),
+			Mode:              "native",
+			SupportsMaas:      maas.IsTargetCLI(id),
+			Enabled:           true,
+			Found:             entry.Installed,
+		}
+		g.applyMaasToCLI(pb, id)
+		out = append(out, pb)
+	}
+	return out
+}
+
+func (g *Gateway) applyMaasToCLI(pb *clefpb.CliRuntimeInfo, cliID string) {
+	cfg, ok := g.maasRouting[cliID]
+	if !ok || cfg.Mode != "maas" {
+		return
+	}
+	prov := g.maasProviders[cfg.ProviderID]
+	if prov == nil || !prov.Enabled {
+		return
+	}
+	pb.Mode = "maas"
+	pb.ProviderId = prov.ID
+	pb.ProviderName = prov.Name
+	assigned := prov.CLIAssignments[cliID]
+	if len(assigned) > 0 {
+		pb.Models = append([]string(nil), assigned...)
+		pb.DefaultModel = assigned[0]
+	}
+	if cfg.DefaultModel != "" && slices.Contains(pb.Models, cfg.DefaultModel) {
+		pb.DefaultModel = cfg.DefaultModel
+	}
+}
+
+func buildBootstrapSkills(userHome string) []*clefpb.SkillInfo {
+	if userHome == "" {
+		return nil
+	}
+	skills := localenv.ScanSkills(userHome)
+	out := make([]*clefpb.SkillInfo, 0, len(skills))
+	for _, sk := range skills {
+		out = append(out, &clefpb.SkillInfo{
+			Id:             sk.ID,
+			Name:           sk.Name,
+			ShortCode:      sk.Short,
+			Dirs:           sk.Dirs,
+			Source:         sk.Source,
+			Installed:      sk.Installed,
+			Enabled:        sk.Enabled,
+			CliSync:        sk.CLISync,
+			Trigger:        sk.Trigger,
+			Rules:          sk.Rules,
+			BoundEmployees: sk.BoundEmployees,
+			Desc:           sk.Desc,
+		})
+	}
+	return out
+}
+
+func buildBootstrapMCPs(userHome string) []*clefpb.McpServerInfo {
+	if userHome == "" {
+		return nil
+	}
+	mcps := localenv.ScanMCPServers(userHome)
+	out := make([]*clefpb.McpServerInfo, 0, len(mcps))
+	for _, m := range mcps {
+		out = append(out, &clefpb.McpServerInfo{
+			Id:         m.ID,
+			Name:       m.Name,
+			SourceType: m.SourceType,
+			Command:    m.Command,
+			Args:       m.Args,
+			Url:        m.URL,
+			Enabled:    m.Enabled,
+			Source:     m.Source,
+		})
+	}
+	return out
+}

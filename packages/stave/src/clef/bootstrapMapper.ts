@@ -1,0 +1,98 @@
+// L0 Clef BootstrapResponse Parser — single source of truth shared by sessionController & syncController.
+import type { AgentProfile, BootstrapResponse, P2PStatus } from "@solir/protocol";
+import type { AuthoritativeApprovalRecord, StaveState } from "../state/store";
+import {
+  mapApprovalRecord,
+  mapPermissionMode,
+  mapProject,
+  mapSandboxSettings,
+  mapSession,
+  mapToolEntry,
+} from "./mappers";
+import { mapCliRuntime, mapMaasState, mapMcpServer, mapSkill } from "./catalogMappers";
+
+const DEFAULT_P2P_STATUS: P2PStatus = {
+  product: "Solir",
+  architecture: "Stave x Clef",
+  transport: "unix-socket",
+  mode: "local-first",
+  byoRelayUrl: "",
+  pqcHandshake: "X25519+ML-KEM-1024",
+  pqcUpdater: "TUF+Ed25519+ML-DSA-87",
+};
+
+function mapBootstrapProfiles(list: readonly AgentProfile[]) {
+  return list.map((p) => ({
+    id: p.id,
+    name: p.name,
+    role: p.role,
+    description: p.description,
+    defaultModelId: p.defaultToolId,
+    systemPrompt: p.systemPrompt || undefined,
+    completedCount: p.completedCount,
+  }));
+}
+
+function mapBootstrapP2P(pb: BootstrapResponse["p2p"]): P2PStatus {
+  if (!pb) return { ...DEFAULT_P2P_STATUS };
+  return {
+    product: pb.product || DEFAULT_P2P_STATUS.product,
+    architecture: pb.architecture || DEFAULT_P2P_STATUS.architecture,
+    transport: pb.transport || DEFAULT_P2P_STATUS.transport,
+    mode: pb.mode || DEFAULT_P2P_STATUS.mode,
+    byoRelayUrl: pb.byoRelayUrl,
+    pqcHandshake: pb.pqcHandshake || DEFAULT_P2P_STATUS.pqcHandshake,
+    pqcUpdater: pb.pqcUpdater || DEFAULT_P2P_STATUS.pqcUpdater,
+    nodeId: pb.nodeId || undefined,
+  };
+}
+
+export interface ParsedBootstrapState {
+  readonly permissionMode: StaveState["permissionMode"];
+  readonly sandbox: StaveState["sandbox"];
+  readonly tools: StaveState["tools"];
+  readonly projects: StaveState["projects"];
+  readonly sessions: StaveState["sessions"];
+  readonly employees: StaveState["employees"];
+  readonly clis: StaveState["clis"];
+  readonly skills: StaveState["skills"];
+  readonly mcpServers: StaveState["mcpServers"];
+  readonly maas: StaveState["maas"];
+  readonly p2p: StaveState["p2p"];
+  readonly approvalsById: Readonly<Record<string, AuthoritativeApprovalRecord>>;
+}
+
+export function resolveActiveSessionId(
+  sessions: readonly { readonly id: string; readonly archived?: boolean }[],
+  currentId: string
+): string {
+  const activeSessions = sessions.filter((s) => !s.archived);
+  if (activeSessions.some((s) => s.id === currentId)) return currentId;
+  return activeSessions[0]?.id ?? sessions[0]?.id ?? currentId;
+}
+
+export function parseBootstrapState(boot: BootstrapResponse): ParsedBootstrapState {
+  const approvalsById: Record<string, AuthoritativeApprovalRecord> = {};
+  for (const ap of boot.approvals) {
+    const record = mapApprovalRecord(ap);
+    approvalsById[record.id] = record;
+  }
+  let sandbox: StaveState["sandbox"] = null;
+  if (boot.sandbox) {
+    sandbox = mapSandboxSettings(boot.sandbox);
+  }
+  return {
+    permissionMode: mapPermissionMode(boot.permissionMode),
+    sandbox,
+    tools: boot.tools.map(mapToolEntry),
+    projects: boot.projects.map(mapProject),
+    sessions: boot.sessions.map(mapSession),
+    employees: mapBootstrapProfiles(boot.profiles),
+    clis: boot.clis.map(mapCliRuntime),
+    skills: boot.skills.map(mapSkill),
+    mcpServers: boot.mcpServers.map(mapMcpServer),
+    maas: mapMaasState(boot.maas),
+    p2p: mapBootstrapP2P(boot.p2p),
+    approvalsById,
+  };
+}

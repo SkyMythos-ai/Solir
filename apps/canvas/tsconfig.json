@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "@solir/dev-liquid-glass": ["../../packages/ui-react/src/primitives/dev-liquid-glass/noop.tsx"],
+      "@solir/dev-host-modules": ["./src/bootstrap/devNativeModulesNoop.ts"]
+    }
+  },
+  "include": ["src", "vite.config.ts"]
+}

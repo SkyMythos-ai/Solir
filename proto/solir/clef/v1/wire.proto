@@ -1,0 +1,109 @@
+syntax = "proto3";
+
+package solir.clef.v1;
+
+import "solir/clef/v1/ops.proto";
+
+option go_package = "github.com/SkyMythos-ai/skybot/internal/clef/pb;clefpb";
+
+message RpcRequest {
+  string req_id = 1;
+  ClefOp op = 2;
+  string idempotency_key = 3;
+  bytes payload = 4;
+}
+
+// StatusCode mirrors google.rpc.Code (AIP-193) numeric values 0-16.
+enum StatusCode {
+  STATUS_CODE_OK = 0;
+  STATUS_CODE_CANCELLED = 1;
+  STATUS_CODE_UNKNOWN = 2;
+  STATUS_CODE_INVALID_ARGUMENT = 3;
+  STATUS_CODE_DEADLINE_EXCEEDED = 4;
+  STATUS_CODE_NOT_FOUND = 5;
+  STATUS_CODE_ALREADY_EXISTS = 6;
+  STATUS_CODE_PERMISSION_DENIED = 7;
+  STATUS_CODE_RESOURCE_EXHAUSTED = 8;
+  STATUS_CODE_FAILED_PRECONDITION = 9;
+  STATUS_CODE_ABORTED = 10;
+  STATUS_CODE_OUT_OF_RANGE = 11;
+  STATUS_CODE_UNIMPLEMENTED = 12;
+  STATUS_CODE_INTERNAL = 13;
+  STATUS_CODE_UNAVAILABLE = 14;
+  STATUS_CODE_DATA_LOSS = 15;
+  STATUS_CODE_UNAUTHENTICATED = 16;
+}
+
+message RpcError {
+  StatusCode code = 1;
+  string reason = 2;
+  string domain = 3;
+  string i18n_key = 4;
+  string detail = 5;
+  map<string, string> metadata = 6;
+  int64 retry_after_ms = 7;
+}
+
+message RpcResponse {
+  string req_id = 1;
+  bool ok = 2;
+  bytes payload = 3;
+  RpcError error = 4;
+}
+
+message SyncCursor {
+  SyncTopic topic = 1;
+  int64 epoch = 2;
+  int64 last_seq = 3;
+}
+
+message SyncHello {
+  repeated SyncCursor cursors = 1;
+  string device_public_key_hex = 2;
+  string client_platform = 3;
+}
+
+enum SyncDeltaOp {
+  SYNC_DELTA_OP_UNSPECIFIED = 0;
+  SYNC_DELTA_OP_TURN_STARTED = 1;
+  SYNC_DELTA_OP_ITEM_STARTED = 2;
+  SYNC_DELTA_OP_ITEM_DELTA = 3;
+  SYNC_DELTA_OP_ITEM_COMPLETED = 4;
+  SYNC_DELTA_OP_TURN_COMPLETED = 5;
+  SYNC_DELTA_OP_APPROVAL_UPDATED = 6;
+  SYNC_DELTA_OP_DIFF_UPDATED = 7;
+  SYNC_DELTA_OP_SESSION_UPDATED = 8;
+  SYNC_DELTA_OP_PROJECT_UPDATED = 9;
+  SYNC_DELTA_OP_SANDBOX_UPDATED = 10;
+  SYNC_DELTA_OP_TOOL_LOG = 11;
+  SYNC_DELTA_OP_TOOL_UPDATED = 12;
+  SYNC_DELTA_OP_LOCALE_UPDATED = 13;
+}
+
+message SyncDelta {
+  SyncTopic topic = 1;
+  int64 epoch = 2;
+  int64 seq = 3;
+  SyncDeltaOp op = 4;
+  string session_id = 5;
+  bytes payload = 6;
+  int64 timestamp_unix_ms = 7;
+}
+
+message SyncSnapshot {
+  SyncTopic topic = 1;
+  int64 epoch = 2;
+  int64 seq = 3;
+  bytes payload = 4;
+}
+
+message BlobFetchRequest {
+  string session_id = 1;
+  string sha256 = 2;
+}
+
+message BlobFetchResponse {
+  string sha256 = 1;
+  uint64 total_bytes = 2;
+  string mime_type = 3;
+}

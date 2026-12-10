@@ -1,0 +1,164 @@
+package sandbox
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"go.uber.org/goleak"
+)
+
+func TestMain(m *testing.M) {
+	goleak.VerifyTestMain(m)
+}
+
+func TestPolicyStoreProtectedPathsAndRelocation(t *testing.T) {
+	solirHome := t.TempDir()
+	userHome := t.TempDir()
+	store, err := OpenPolicyStore(solirHome, userHome)
+	if err != nil {
+		t.Fatalf("OpenPolicyStore: %v", err)
+	}
+
+	if store.Snapshot().Discovery.AllowPathScan || store.Snapshot().Discovery.AllowAuthCheck {
+		t.Fatalf("expected zero-silent-scan defaults")
+	}
+
+	for _, bad := range []string{
+		filepath.Join(userHome, ".ssh"),
+		filepath.Join(userHome, ".aws"),
+		filepath.Join(userHome, "Desktop"),
+		filepath.Join(userHome, "project", ".env"),
+		userHome,
+		"/",
+	} {
+		if _, err := store.GrantPath(PathGrant{Path: bad, Access: AccessReadOnly, Scope: ScopeProject}); err == nil {
+			t.Fatalf("expected protected path %q to be rejected", bad)
+		}
+	}
+
+	customRoot := filepath.Join(t.TempDir(), "custom-sandbox")
+	snap, err := store.MoveRoot(customRoot)
+	if err != nil {
+		t.Fatalf("MoveRoot: %v", err)
+	}
+	if !snap.IsCustomRoot || snap.RootPath != customRoot {
+		t.Fatalf("unexpected custom root state: %+v", snap)
+	}
+}
+
+func TestNetworkProxyAllowlistAndJustInTimeElevation(t *testing.T) {
+	solirHome := t.TempDir()
+	userHome := t.TempDir()
+	store, err := OpenPolicyStore(solirHome, userHome)
+	if err != nil {
+		t.Fatalf("OpenPolicyStore: %v", err)
+	}
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("proxied-ok"))
+	}))
+	defer upstream.Close()
+
+	var asked atomic.Int32
+	proxy, err := StartNetworkProxy(store, func(_ context.Context, host, _ string) (GrantScope, error) {
+		asked.Add(1)
+		if host == "denied.example.test" {
+			return ScopeDeny, nil
+		}
+		return ScopeOnce, nil
+	})
+	if err != nil {
+		t.Fatalf("StartNetworkProxy: %v", err)
+	}
+	defer func() { _ = proxy.Close() }()
+
+	proxyURL, _ := url.Parse(proxy.URL())
+	transport := &http.Transport{Proxy: http.ProxyURL(proxyURL), DisableKeepAlives: true}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport}
+
+	// Denied unknown host triggers approval callback and returns 403
+	req, _ := http.NewRequest(http.MethodGet, "http://denied.example.test/", nil)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("proxy request failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for denied domain, got %d", resp.StatusCode)
+	}
+	if asked.Load() != 1 {
+		t.Fatalf("expected approval callback once, got %d", asked.Load())
+	}
+
+	// Loopback upstream passes seamlessly
+	resp2, err := client.Get(upstream.URL)
+	if err != nil {
+		t.Fatalf("upstream via proxy: %v", err)
+	}
+	_ = resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for localhost upstream, got %d", resp2.StatusCode)
+	}
+}
+
+func TestImportHostAuthCopiesWithoutMutatingHost(t *testing.T) {
+	root := t.TempDir()
+	userHome := t.TempDir()
+	claudeDir := filepath.Join(userHome, ".claude")
+	if err := os.MkdirAll(claudeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	credFile := filepath.Join(claudeDir, ".credentials.json")
+	if err := os.WriteFile(credFile, []byte(`{"token":"demo"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	layout, err := NewLayout(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied, err := layout.ImportHostAuth(userHome, "default", "claude")
+	if err != nil {
+		t.Fatalf("ImportHostAuth: %v", err)
+	}
+	if len(copied) != 1 || copied[0] != ".claude/.credentials.json" {
+		t.Fatalf("unexpected copied files: %v", copied)
+	}
+	dst := filepath.Join(layout.ProfileHome("default"), ".claude", ".credentials.json")
+	if _, err := os.Stat(dst); err != nil {
+		t.Fatalf("expected imported file in sandbox profile home: %v", err)
+	}
+}
+
+func FuzzValidateGrantPath(f *testing.F) {
+	f.Add("/tmp/workspace", "/Users/alice")
+	f.Add("/Users/alice/.ssh", "/Users/alice")
+	f.Add("/Users/alice/Desktop/notes", "/Users/alice")
+	f.Add("/etc/passwd", "/Users/alice")
+	f.Add("/tmp/a\nb", "/Users/alice")
+	f.Add("/tmp/a\x00b", "/Users/alice")
+
+	f.Fuzz(func(t *testing.T, candidate, userHome string) {
+		err := ValidateGrantPath(candidate, userHome)
+		if err != nil {
+			return
+		}
+		if strings.ContainsAny(candidate, "\x00\r\n") {
+			t.Fatalf("ValidateGrantPath allowed control char in %q", candidate)
+		}
+		lower := strings.ToLower(filepath.ToSlash(filepath.Clean(candidate)))
+		for _, seg := range ProtectedPathSegments {
+			if strings.Contains(lower, seg) {
+				t.Fatalf("ValidateGrantPath allowed protected segment %q in %q", seg, candidate)
+			}
+		}
+	})
+}

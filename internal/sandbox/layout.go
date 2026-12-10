@@ -1,0 +1,160 @@
+package sandbox
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+// DefaultSandboxRoot returns the OS-standard application data sandbox directory.
+func DefaultSandboxRoot(userHome string) string {
+	switch runtime.GOOS {
+	case "darwin":
+		return filepath.Join(userHome, "Library", "Application Support", "Solir", "sandbox")
+	case "windows":
+		if localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localAppData != "" {
+			return filepath.Join(localAppData, "Solir", "sandbox")
+		}
+		return filepath.Join(userHome, "AppData", "Local", "Solir", "sandbox")
+	default:
+		if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
+			return filepath.Join(xdg, "solir", "sandbox")
+		}
+		return filepath.Join(userHome, ".local", "share", "solir", "sandbox")
+	}
+}
+
+// SandboxLayout manages the 3-layer isolated directory tree under <SandboxRoot>:
+//   - bin/                  : Solir-managed CLI binaries
+//   - profiles/<id>/home/   : Isolated virtual HOME / XDG_* per profile
+//   - sessions/<id>/        : Per-session ephemeral config, tmp, and artifacts
+type SandboxLayout struct {
+	Root string
+}
+
+// NewLayout initializes a SandboxLayout and creates its base folders (0700).
+func NewLayout(root string) (*SandboxLayout, error) {
+	clean := filepath.Clean(strings.TrimSpace(root))
+	if clean == "" || clean == "." || clean == "/" {
+		return nil, errors.New("sandbox root path is invalid")
+	}
+	l := &SandboxLayout{Root: clean}
+	for _, sub := range []string{l.BinDir(), l.ProfileHome("default"), filepath.Join(clean, "sessions")} {
+		if err := os.MkdirAll(sub, 0o700); err != nil {
+			return nil, fmt.Errorf("create sandbox dir %s: %w", sub, err)
+		}
+	}
+	return l, nil
+}
+
+// BinDir returns `<Root>/bin`.
+func (l *SandboxLayout) BinDir() string {
+	return filepath.Join(l.Root, "bin")
+}
+
+// ProfileHome returns `<Root>/profiles/<profileID>/home`.
+func (l *SandboxLayout) ProfileHome(profileID string) string {
+	id := sanitizeSegment(profileID, "default")
+	return filepath.Join(l.Root, "profiles", id, "home")
+}
+
+// SessionDir returns `<Root>/sessions/<sessionID>` and creates config/tmp/artifacts subdirs.
+func (l *SandboxLayout) EnsureSessionDirs(sessionID string) (configDir, tmpDir, artifactsDir string, err error) {
+	id := sanitizeSegment(sessionID, "default")
+	base := filepath.Join(l.Root, "sessions", id)
+	configDir = filepath.Join(base, "config")
+	tmpDir = filepath.Join(base, "tmp")
+	artifactsDir = filepath.Join(base, "artifacts")
+	for _, d := range []string{configDir, tmpDir, artifactsDir} {
+		if err = os.MkdirAll(d, 0o700); err != nil {
+			return "", "", "", err
+		}
+	}
+	return configDir, tmpDir, artifactsDir, nil
+}
+
+// RemoveSession removes all isolated session runtime artifacts cleanly.
+func (l *SandboxLayout) RemoveSession(sessionID string) error {
+	id := sanitizeSegment(sessionID, "")
+	if id == "" {
+		return nil
+	}
+	return os.RemoveAll(filepath.Join(l.Root, "sessions", id))
+}
+
+// ImportHostAuth copies known auth files for toolID from userHome into the isolated profile home once.
+// It never writes to or mutates any file in userHome.
+func (l *SandboxLayout) ImportHostAuth(userHome, profileID, toolID string) ([]string, error) {
+	if strings.TrimSpace(userHome) == "" {
+		return nil, errors.New("user home is required")
+	}
+	profileHome := l.ProfileHome(profileID)
+	if err := os.MkdirAll(profileHome, 0o700); err != nil {
+		return nil, err
+	}
+	relPaths := authFilesForTool(toolID)
+	if len(relPaths) == 0 {
+		return nil, fmt.Errorf("no auth import mapping for tool %q", toolID)
+	}
+	copied := make([]string, 0, len(relPaths))
+	for _, rel := range relPaths {
+		src := filepath.Join(userHome, rel)
+		dst := filepath.Join(profileHome, rel)
+		if info, err := os.Stat(src); err != nil || info.IsDir() {
+			continue
+		}
+		if err := copyFileStrict(src, dst); err != nil {
+			return copied, err
+		}
+		copied = append(copied, rel)
+	}
+	return copied, nil
+}
+
+func authFilesForTool(toolID string) []string {
+	switch strings.ToLower(strings.TrimSpace(toolID)) {
+	case "claude":
+		return []string{".claude/.credentials.json", ".claude.json"}
+	case "codex":
+		return []string{".codex/auth.json", ".codex/config.toml"}
+	case "gemini":
+		return []string{".gemini/oauth_creds.json", ".gemini/settings.json"}
+	case "qwen":
+		return []string{".qwen/oauth_creds.json", ".qwen/settings.json"}
+	default:
+		return nil
+	}
+}
+
+func copyFileStrict(src, dst string) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return err
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(out, in)
+	closeErr := out.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	return closeErr
+}
+
+func sanitizeSegment(raw, fallback string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsAny(s, `/\..`) {
+		return fallback
+	}
+	return s
+}

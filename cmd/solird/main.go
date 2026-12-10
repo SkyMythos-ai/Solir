@@ -1,0 +1,244 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/SkyMythos-ai/skybot/internal/auth"
+	"github.com/SkyMythos-ai/skybot/internal/clef"
+	"github.com/SkyMythos-ai/skybot/internal/daemon"
+	"github.com/SkyMythos-ai/skybot/internal/store"
+	"github.com/SkyMythos-ai/skybot/internal/supervisor"
+)
+
+const daemonVersion = "v2.0.0-clef"
+
+type stdinHandshake struct {
+	BootSecret   string            `json:"bootSecret"`
+	DevicePubKey string            `json:"devicePubKey"`
+	HostName     string            `json:"hostName"`
+	Secrets      map[string]string `json:"secrets,omitempty"`
+}
+
+type parentControlMessage struct {
+	Op     string            `json:"op"`
+	Set    map[string]string `json:"set,omitempty"`
+	Delete []string          `json:"delete,omitempty"`
+}
+
+type readyBanner struct {
+	Ready        bool   `json:"ready"`
+	Socket       string `json:"socket"`
+	Epoch        int64  `json:"epoch"`
+	DaemonPubKey string `json:"daemonPubKey"`
+}
+
+// solird is the single zero-TCP-port local Clef control-plane daemon for Solir (INV-03).
+func main() {
+	socketPath := flag.String("socket", "", "Unix domain socket path (0600, defaults to <SOLIR_HOME>/run/solird.sock)")
+	handshakeStdin := flag.Bool("handshake-stdin", false, "Read bootstrap secret on stdin and exit when parent closes stdin")
+	showVersion := flag.Bool("version", false, "Show solird version")
+	flag.Parse()
+
+	if *showVersion {
+		fmt.Printf("solird %s (Stave x Clef zero-port local control plane)\n", daemonVersion)
+		return
+	}
+
+	if err := runDaemon(*socketPath, *handshakeStdin, os.Stdin, os.Stdout); err != nil {
+		fmt.Fprintf(os.Stderr, "solird: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func runDaemon(socketPath string, useHandshake bool, stdin io.Reader, stdout io.Writer) error {
+	home, err := store.ResolveHome()
+	if err != nil {
+		return fmt.Errorf("resolve home: %w", err)
+	}
+	socketPath = strings.TrimSpace(socketPath)
+	if socketPath == "" {
+		socketPath = filepath.Join(home, "run", "solird.sock")
+	}
+	st, err := store.Open(home)
+	if err != nil {
+		return fmt.Errorf("open store: %w", err)
+	}
+	eng := supervisor.NewEngine(st, nil, nil)
+	rt, err := daemon.Open(eng)
+	if err != nil {
+		return fmt.Errorf("open daemon runtime: %w", err)
+	}
+	defer func() { _ = rt.Close() }()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var hs stdinHandshake
+	if useHandshake {
+		var hsErr error
+		hs, hsErr = applyStdinHandshake(stdin, rt, cancel)
+		if hsErr != nil {
+			return hsErr
+		}
+	}
+
+	errCh := make(chan error, 1)
+	if err := startUnixSocketListener(ctx, socketPath, hs, rt.Gateway(), errCh); err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(socketPath) }()
+
+	emitReadyBanner(stdout, socketPath, rt)
+	return awaitShutdown(ctx, cancel, errCh)
+}
+
+func applyStdinHandshake(stdin io.Reader, rt *daemon.Runtime, cancel context.CancelFunc) (stdinHandshake, error) {
+	hs, err := readHandshakeAndWatchParent(stdin, rt.Gateway(), cancel)
+	if err != nil {
+		return stdinHandshake{}, err
+	}
+	if hs.DevicePubKey != "" && rt.Trust() != nil {
+		if regErr := rt.Trust().RegisterTrustedDeviceKey(hs.DevicePubKey, hs.HostName); regErr != nil {
+			return stdinHandshake{}, fmt.Errorf("register host device key: %w", regErr)
+		}
+	}
+	if len(hs.Secrets) > 0 {
+		rt.Gateway().ApplyHostSecrets(hs.Secrets, nil)
+	}
+	return hs, nil
+}
+
+func readHandshakeAndWatchParent(stdin io.Reader, gw *clef.Gateway, cancel context.CancelFunc) (stdinHandshake, error) {
+	reader := bufio.NewReader(stdin)
+	line, err := reader.ReadBytes('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return stdinHandshake{}, fmt.Errorf("read stdin handshake: %w", err)
+	}
+	var hs stdinHandshake
+	if trimmed := strings.TrimSpace(string(line)); trimmed != "" {
+		if err := json.Unmarshal([]byte(trimmed), &hs); err != nil {
+			return stdinHandshake{}, fmt.Errorf("parse stdin handshake: %w", err)
+		}
+	}
+	// ExitWithParent + private NDJSON control channel (secrets.sync) exclusively from Native Host.
+	go watchParentControlStream(reader, gw, cancel)
+	return hs, nil
+}
+
+func watchParentControlStream(reader *bufio.Reader, gw *clef.Gateway, cancel context.CancelFunc) {
+	defer cancel()
+	for {
+		line, err := reader.ReadBytes('\n')
+		trimmed := strings.TrimSpace(string(line))
+		if trimmed != "" && gw != nil {
+			var msg parentControlMessage
+			if uErr := json.Unmarshal([]byte(trimmed), &msg); uErr == nil && msg.Op == "secrets.sync" {
+				gw.ApplyHostSecrets(msg.Set, msg.Delete)
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func startUnixSocketListener(
+	ctx context.Context,
+	socketPath string,
+	hs stdinHandshake,
+	gw *clef.Gateway,
+	errCh chan<- error,
+) error {
+	if err := os.MkdirAll(filepath.Dir(socketPath), 0o700); err != nil {
+		return err
+	}
+	_ = os.Remove(socketPath)
+	ln, err := net.Listen("unix", socketPath)
+	if err != nil {
+		return fmt.Errorf("listen unix %s: %w", socketPath, err)
+	}
+	if err := os.Chmod(socketPath, 0o600); err != nil {
+		_ = ln.Close()
+		return err
+	}
+	go func() {
+		<-ctx.Done()
+		_ = ln.Close()
+	}()
+	go acceptUnixConnections(ctx, ln, hs, gw, errCh)
+	return nil
+}
+
+func acceptUnixConnections(ctx context.Context, ln net.Listener, hs stdinHandshake, gw *clef.Gateway, errCh chan<- error) {
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				return
+			}
+			errCh <- err
+			return
+		}
+		go serveUnixConn(ctx, conn, hs, gw)
+	}
+}
+
+func serveUnixConn(ctx context.Context, conn net.Conn, hs stdinHandshake, gw *clef.Gateway) {
+	defer func() { _ = conn.Close() }()
+	reader := bufio.NewReader(conn)
+	if hs.BootSecret != "" {
+		line, err := reader.ReadString('\n')
+		if err != nil || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(line)), []byte(hs.BootSecret)) != 1 {
+			return
+		}
+	}
+	rw := struct {
+		io.Reader
+		io.Writer
+	}{Reader: reader, Writer: conn}
+	_ = gw.ServeStream(ctx, rw, clef.PeerContext{
+		Principal:       auth.Principal{Kind: "local", Name: "Desktop Host"},
+		DevicePubKeyHex: hs.DevicePubKey,
+		Transport:       "unix-socket",
+	})
+}
+
+func emitReadyBanner(stdout io.Writer, socketPath string, rt *daemon.Runtime) {
+	banner := readyBanner{
+		Ready:        true,
+		Socket:       socketPath,
+		Epoch:        rt.Bus().PublicationEpoch(),
+		DaemonPubKey: rt.Trust().DaemonPublicKeyHex(),
+	}
+	raw, _ := json.Marshal(banner)
+	_, _ = fmt.Fprintln(stdout, string(raw))
+}
+
+func awaitShutdown(ctx context.Context, cancel context.CancelFunc, errCh <-chan error) error {
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+	select {
+	case err := <-errCh:
+		cancel()
+		return err
+	case <-sigCh:
+		cancel()
+		return nil
+	case <-ctx.Done():
+		return nil
+	}
+}

@@ -1,0 +1,157 @@
+//go:build darwin
+
+package sandbox
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestDarwinSeatbeltEnforcesDualBoundaryIsolation(t *testing.T) {
+	if _, err := os.Stat("/usr/bin/sandbox-exec"); err != nil {
+		t.Skip("sandbox-exec unavailable")
+	}
+
+	root := filepath.Join(t.TempDir(), "sandbox-root")
+	userHome := t.TempDir()
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	roRef := filepath.Join(t.TempDir(), "readonly-ref")
+	sshDir := filepath.Join(userHome, ".ssh")
+	hostClaudeDir := filepath.Join(userHome, ".claude")
+
+	for _, d := range []string{workspace, roRef, sshDir, hostClaudeDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	roFile := filepath.Join(roRef, "spec.txt")
+	sshKey := filepath.Join(sshDir, "id_ed25519")
+	_ = os.WriteFile(roFile, []byte("reference-ok"), 0o600)
+	_ = os.WriteFile(sshKey, []byte("TOP-SECRET-KEY"), 0o600)
+
+	layout, err := NewLayout(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drv := NewDefaultDriver()
+
+	baseSpec := ExecSpec{
+		SessionID: "sess-sb-1",
+		ProfileID: "default",
+		WorkDir:   workspace,
+		Layout:    layout,
+		UserHome:  userHome,
+		Grants: []PathGrant{
+			{Path: roRef, Access: AccessReadOnly, Scope: ScopeProject},
+		},
+	}
+
+	// 1. Writing inside granted workspace + isolated HOME succeeds
+	spec1 := baseSpec
+	spec1.Binary = "/bin/sh"
+	spec1.Args = []string{"-c", `echo ok > "$PWD/edited.txt" && echo cfg > "$HOME/agent.cfg" && cat "$1"`, "--", roFile}
+	p1, err := drv.Prepare(context.Background(), spec1)
+	if err != nil {
+		t.Fatalf("Prepare 1: %v", err)
+	}
+	defer p1.Cleanup()
+	out1, err := p1.Cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out1), "reference-ok") {
+		t.Fatalf("expected workspace write + R/O read to succeed, err=%v out=%q", err, string(out1))
+	}
+
+	// 2. Writing into R/O reference portal must fail with kernel EPERM
+	spec2 := baseSpec
+	spec2.Binary = "/bin/sh"
+	spec2.Args = []string{"-c", `echo hack > "$1/evil.txt"`, "--", roRef}
+	p2, err := drv.Prepare(context.Background(), spec2)
+	if err != nil {
+		t.Fatalf("Prepare 2: %v", err)
+	}
+	defer p2.Cleanup()
+	if out2, err := p2.Cmd.CombinedOutput(); err == nil {
+		t.Fatalf("expected R/O portal write to be denied by Seatbelt, got out=%q", string(out2))
+	}
+
+	// 3. Reading protected ~/.ssh must fail with kernel EPERM
+	spec3 := baseSpec
+	spec3.Binary = "/bin/sh"
+	spec3.Args = []string{"-c", `cat "$1"`, "--", sshKey}
+	p3, err := drv.Prepare(context.Background(), spec3)
+	if err != nil {
+		t.Fatalf("Prepare 3: %v", err)
+	}
+	defer p3.Cleanup()
+	if out3, err := p3.Cmd.CombinedOutput(); err == nil {
+		t.Fatalf("expected ~/.ssh read to be denied by Seatbelt, got out=%q", string(out3))
+	}
+
+	// 4. Writing host ~/.claude must fail with kernel EPERM (INV-12)
+	spec4 := baseSpec
+	spec4.Binary = "/bin/sh"
+	spec4.Args = []string{"-c", `echo pollute > "$1/settings.json"`, "--", hostClaudeDir}
+	p4, err := drv.Prepare(context.Background(), spec4)
+	if err != nil {
+		t.Fatalf("Prepare 4: %v", err)
+	}
+	defer p4.Cleanup()
+	if out4, err := p4.Cmd.CombinedOutput(); err == nil {
+		t.Fatalf("expected host ~/.claude write to be denied by Seatbelt, got out=%q", string(out4))
+	}
+
+	// 5. Adversarial symlink escape: symlink inside workspace pointing to ~/.ssh must fail at BOTH policy & kernel layers
+	sshDirLink := filepath.Join(workspace, "ssh-dir-escape")
+	sshKeyLink := filepath.Join(workspace, "ssh-key-escape")
+	if err := os.Symlink(sshDir, sshDirLink); err != nil {
+		t.Fatalf("symlink sshDir: %v", err)
+	}
+	if err := os.Symlink(sshKey, sshKeyLink); err != nil {
+		t.Fatalf("symlink sshKey: %v", err)
+	}
+	if err := ValidateGrantPath(sshDirLink, userHome); err == nil {
+		t.Fatalf("ValidateGrantPath must reject symlink pointing to protected ~/.ssh")
+	}
+	spec5 := baseSpec
+	spec5.Binary = "/bin/sh"
+	spec5.Args = []string{"-c", `cat "$1"`, "--", sshKeyLink}
+	p5, err := drv.Prepare(context.Background(), spec5)
+	if err != nil {
+		t.Fatalf("Prepare 5: %v", err)
+	}
+	defer p5.Cleanup()
+	if out5, err := p5.Cmd.CombinedOutput(); err == nil {
+		t.Fatalf("expected symlink escape to ~/.ssh to be denied by Seatbelt, got out=%q", string(out5))
+	}
+}
+
+func FuzzRenderSeatbeltProfile(f *testing.F) {
+	f.Add(`/tmp/work"dir`)
+	f.Add(`/tmp/work\dir`)
+	f.Add("/tmp/work\n(allow default)")
+	f.Add(`/tmp/work") (allow default) ("`)
+
+	f.Fuzz(func(t *testing.T, rawPath string) {
+		escaped, ok := escapeSBPLString(rawPath)
+		if !ok {
+			return
+		}
+		if strings.ContainsAny(escaped, "\x00\r\n") {
+			t.Fatalf("escapeSBPLString leaked newline/NUL: %q", escaped)
+		}
+		for i := 0; i < len(escaped); i++ {
+			if escaped[i] != '"' {
+				continue
+			}
+			bs := 0
+			for j := i - 1; j >= 0 && escaped[j] == '\\'; j-- {
+				bs++
+			}
+			if bs%2 == 0 {
+				t.Fatalf("unescaped quote in SBPL string %q (from %q)", escaped, rawPath)
+			}
+		}
+	})
+}

@@ -1,0 +1,410 @@
+package clef
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"math"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/SkyMythos-ai/skybot/internal/bus"
+	clefpb "github.com/SkyMythos-ai/skybot/internal/clef/pb"
+	"github.com/SkyMythos-ai/skybot/internal/localbrowser"
+	"github.com/SkyMythos-ai/skybot/internal/projects"
+	"github.com/SkyMythos-ai/skybot/internal/sandbox"
+)
+
+func (g *Gateway) registerWorkspaceHandlers() {
+	g.handlers[clefpb.ClefOp_CLEF_OP_PROJECT_CREATE] = g.opProjectCreate
+	g.handlers[clefpb.ClefOp_CLEF_OP_PROJECT_DELETE] = g.opProjectDelete
+	g.handlers[clefpb.ClefOp_CLEF_OP_PROJECT_SET_ARCHIVED] = g.opProjectSetArchived
+	g.handlers[clefpb.ClefOp_CLEF_OP_PROJECT_LIST_THREADS] = g.opProjectListThreads
+	g.handlers[clefpb.ClefOp_CLEF_OP_PROJECT_DIFF] = g.opProjectDiff
+	g.handlers[clefpb.ClefOp_CLEF_OP_PROJECT_LIST_FILES] = g.opProjectListFiles
+	g.handlers[clefpb.ClefOp_CLEF_OP_PROJECT_READ_FILE] = g.opProjectReadFile
+	g.handlers[clefpb.ClefOp_CLEF_OP_PROJECT_WRITE_FILE] = g.opProjectWriteFile
+	g.handlers[clefpb.ClefOp_CLEF_OP_PROFILES_LIST] = g.opProfilesList
+	g.handlers[clefpb.ClefOp_CLEF_OP_PROFILES_UPSERT] = g.opProfilesUpsert
+	g.handlers[clefpb.ClefOp_CLEF_OP_AUTOMATIONS_LIST] = g.opAutomationsList
+	g.handlers[clefpb.ClefOp_CLEF_OP_AUTOMATIONS_RUN] = g.opAutomationsRun
+	g.handlers[clefpb.ClefOp_CLEF_OP_BROWSER_STATUS] = g.opBrowserStatus
+	g.handlers[clefpb.ClefOp_CLEF_OP_BROWSER_ACTION] = g.opBrowserAction
+	g.handlers[clefpb.ClefOp_CLEF_OP_BLOB_FETCH] = g.opBlobFetch
+	g.handlers[clefpb.ClefOp_CLEF_OP_SETTINGS_SET_LOCALE] = g.opSettingsSetLocale
+	g.handlers[clefpb.ClefOp_CLEF_OP_SETTINGS_SET_PERMISSION_MODE] = g.opSettingsSetPermissionMode
+}
+
+// ProjectDir resolves a project's local directory for projects.Manager callbacks.
+func (g *Gateway) ProjectDir(projectID string) string {
+	g.stateMu.RLock()
+	defer g.stateMu.RUnlock()
+	if p := g.projectsMeta[projectID]; p != nil {
+		return p.GetDir()
+	}
+	return ""
+}
+
+func (g *Gateway) listProjectsPB() []*clefpb.Project {
+	g.stateMu.RLock()
+	defer g.stateMu.RUnlock()
+	out := make([]*clefpb.Project, 0, len(g.projectsMeta))
+	for _, p := range g.projectsMeta {
+		out = append(out, p)
+	}
+	return out
+}
+
+func (g *Gateway) opProjectCreate(ctx context.Context, _ *peerConn, req *clefpb.RpcRequest) (proto.Message, error) {
+	var in clefpb.CreateProjectRequest
+	if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+		return nil, err
+	}
+	dirs, err := g.cleanValidatedProjectDirs(in.GetDir(), in.GetDirs())
+	if err != nil {
+		return nil, err
+	}
+	cleanDir := dirs[0]
+	isGit, branch := projects.InspectRepo(ctx, cleanDir)
+	id := fmt.Sprintf("proj-%d", time.Now().UTC().UnixNano())
+	name := strings.TrimSpace(in.GetName())
+	if name == "" {
+		name = filepath.Base(cleanDir)
+	}
+	pbProj := &clefpb.Project{
+		Id: id, Name: name, Dir: cleanDir, Dirs: dirs,
+		Branch: fallbackStr(branch, "main"), CoordinatorTool: fallbackStr(in.GetCoordinatorTool(), "claude"),
+		IsGitRepo: isGit,
+	}
+	g.stateMu.Lock()
+	g.projectsMeta[id] = pbProj
+	g.stateMu.Unlock()
+	g.grantProjectDirPaths(id, dirs)
+	g.savePersistedState()
+	g.publishSync(clefpb.SyncTopic_SYNC_TOPIC_WORKSPACE, clefpb.SyncDeltaOp_SYNC_DELTA_OP_PROJECT_UPDATED, "", pbProj)
+	return pbProj, nil
+}
+
+func (g *Gateway) cleanValidatedProjectDirs(primary string, extra []string) ([]string, error) {
+	candidates := append([]string{primary}, extra...)
+	seen := make(map[string]struct{}, len(candidates))
+	var out []string
+	for _, raw := range candidates {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		clean := filepath.Clean(trimmed)
+		if _, dup := seen[clean]; dup {
+			continue
+		}
+		if err := sandbox.ValidateGrantPath(clean, g.cfg.UserHome); err != nil {
+			return nil, err
+		}
+		seen[clean] = struct{}{}
+		out = append(out, clean)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("at least one directory is required")
+	}
+	return out, nil
+}
+
+func (g *Gateway) grantProjectDirPaths(projectID string, dirs []string) {
+	if g.cfg.Policy == nil {
+		return
+	}
+	for _, d := range dirs {
+		if _, grantErr := g.cfg.Policy.GrantPath(sandbox.PathGrant{
+			Path: d, Access: sandbox.AccessReadWrite, Scope: sandbox.ScopeProject, ProjectID: projectID,
+		}); grantErr != nil {
+			slog.Debug("project path grant skipped", "projectId", projectID, "dir", d, "err", grantErr)
+		}
+	}
+}
+
+func (g *Gateway) opProjectDelete(_ context.Context, _ *peerConn, req *clefpb.RpcRequest) (proto.Message, error) {
+	var in clefpb.DeleteProjectRequest
+	if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+		return nil, err
+	}
+	g.stateMu.Lock()
+	delete(g.projectsMeta, in.GetProjectId())
+	g.stateMu.Unlock()
+	if g.cfg.Projects != nil {
+		if closeErr := g.cfg.Projects.CloseProject(in.GetProjectId()); closeErr != nil {
+			slog.Debug("close deleted project skipped", "projectId", in.GetProjectId(), "err", closeErr)
+		}
+	}
+	g.savePersistedState()
+	return &clefpb.Project{Id: in.GetProjectId(), Archived: true}, nil
+}
+
+func (g *Gateway) opProjectSetArchived(_ context.Context, _ *peerConn, req *clefpb.RpcRequest) (proto.Message, error) {
+	var in clefpb.SetProjectArchivedRequest
+	if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+		return nil, err
+	}
+	pid := strings.TrimSpace(in.GetProjectId())
+	if pid == "" {
+		return nil, fmt.Errorf("project_id is required")
+	}
+	g.stateMu.Lock()
+	proj, ok := g.projectsMeta[pid]
+	if ok {
+		proj.Archived = in.GetArchived()
+	}
+	g.stateMu.Unlock()
+	if !ok {
+		return nil, fmt.Errorf("project %q not found", pid)
+	}
+	g.savePersistedState()
+	g.publishSync(clefpb.SyncTopic_SYNC_TOPIC_WORKSPACE, clefpb.SyncDeltaOp_SYNC_DELTA_OP_PROJECT_UPDATED, "", proj)
+	return proj, nil
+}
+
+func (g *Gateway) opProjectListThreads(_ context.Context, _ *peerConn, req *clefpb.RpcRequest) (proto.Message, error) {
+	var in clefpb.ListThreadsRequest
+	if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+		return nil, err
+	}
+	pid := strings.TrimSpace(in.GetProjectId())
+	if g.cfg.Projects == nil || pid == "" {
+		return &clefpb.ListThreadsResponse{ProjectId: pid}, nil
+	}
+	st := g.cfg.Projects.State(pid)
+	threads := make([]*clefpb.SessionThread, 0, len(st.Threads))
+	for _, th := range st.Threads {
+		var added, deleted int
+		for _, f := range th.DiffFiles {
+			added += f.Added
+			deleted += f.Deleted
+		}
+		threads = append(threads, &clefpb.SessionThread{
+			Id: th.ID, Title: th.Title, Cli: th.CLI, EmployeeName: th.EmployeeName,
+			WorktreePath: th.WorktreePath, WorktreeMode: th.WorktreeMode, Branch: th.Branch,
+			Status: th.Status, ReviewState: th.ReviewState, DiffSummary: th.DiffSummary,
+			DiffFileCount: clampInt32(len(th.DiffFiles)), Added: clampInt32(added), Deleted: clampInt32(deleted),
+			Prompt: th.Prompt, Output: g.scrubber.ScrubString(th.Output), Error: th.Error,
+			ExitCode: clampInt32(th.ExitCode), UpdatedAt: th.UpdatedAt.UTC().Format(time.RFC3339),
+		})
+	}
+	return &clefpb.ListThreadsResponse{ProjectId: pid, Threads: threads}, nil
+}
+
+func (g *Gateway) opProjectDiff(ctx context.Context, _ *peerConn, req *clefpb.RpcRequest) (proto.Message, error) {
+	var in clefpb.ProjectDiffRequest
+	if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+		return nil, err
+	}
+	if g.cfg.Projects == nil {
+		return &clefpb.ProjectDiffResponse{ProjectId: in.GetProjectId()}, nil
+	}
+	diff, err := g.cfg.Projects.ProjectDiff(ctx, in.GetProjectId(), in.GetSessionId())
+	if err != nil {
+		return nil, err
+	}
+	files := make([]*clefpb.DiffFile, 0, len(diff.Files))
+	for _, f := range diff.Files {
+		files = append(files, &clefpb.DiffFile{
+			Path: f.Path, Added: clampInt32(f.Added), Deleted: clampInt32(f.Deleted), Patch: g.scrubber.ScrubString(f.Patch),
+		})
+	}
+	return &clefpb.ProjectDiffResponse{ProjectId: in.GetProjectId(), Files: files}, nil
+}
+
+func clampInt32(v int) int32 {
+	if v > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	if v < math.MinInt32 {
+		return math.MinInt32
+	}
+	return int32(v)
+}
+
+func (g *Gateway) opProjectListFiles(_ context.Context, _ *peerConn, req *clefpb.RpcRequest) (proto.Message, error) {
+	var in clefpb.ListFilesRequest
+	if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+		return nil, err
+	}
+	if g.cfg.Projects == nil {
+		return &clefpb.ListFilesResponse{}, nil
+	}
+	entries, _, _, err := g.cfg.Projects.ListWorkspaceFiles(in.GetProjectId(), "project", "")
+	if err != nil {
+		return nil, err
+	}
+	nodes := make([]*clefpb.FileNode, 0, len(entries))
+	for _, entry := range entries {
+		nodes = append(nodes, &clefpb.FileNode{
+			Path: entry.Path, Name: entry.Name, IsDir: entry.Kind == "directory", Size: entry.Size, Language: filepath.Ext(entry.Name),
+		})
+	}
+	return &clefpb.ListFilesResponse{Files: nodes}, nil
+}
+
+func (g *Gateway) opProjectReadFile(_ context.Context, _ *peerConn, req *clefpb.RpcRequest) (proto.Message, error) {
+	var in clefpb.ReadFileRequest
+	if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+		return nil, err
+	}
+	if g.cfg.Projects == nil {
+		return nil, fmt.Errorf("projects manager unavailable")
+	}
+	data, meta, err := g.cfg.Projects.ReadWorkspaceFile(in.GetProjectId(), "project", "", in.GetRelPath(), 1<<20)
+	if err != nil {
+		return nil, err
+	}
+	return &clefpb.ReadFileResponse{RelPath: meta.Path, Content: g.scrubber.ScrubString(string(data)), Revision: meta.Revision}, nil
+}
+
+func (g *Gateway) opProjectWriteFile(_ context.Context, _ *peerConn, req *clefpb.RpcRequest) (proto.Message, error) {
+	var in clefpb.WriteFileRequest
+	if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+		return nil, err
+	}
+	if g.cfg.Projects == nil {
+		return nil, fmt.Errorf("projects manager unavailable")
+	}
+	meta, err := g.cfg.Projects.WriteWorkspaceFile(in.GetProjectId(), "project", "", in.GetRelPath(), []byte(in.GetContent()), in.GetExpectedRevision())
+	if err != nil {
+		return nil, err
+	}
+	return &clefpb.WriteFileResponse{Revision: meta.Revision}, nil
+}
+
+func (g *Gateway) opProfilesList(_ context.Context, _ *peerConn, _ *clefpb.RpcRequest) (proto.Message, error) {
+	g.stateMu.RLock()
+	defer g.stateMu.RUnlock()
+	out := make([]*clefpb.AgentProfile, 0, len(g.profiles))
+	for _, p := range g.profiles {
+		out = append(out, p)
+	}
+	return &clefpb.ListProfilesResponse{Profiles: out}, nil
+}
+
+func (g *Gateway) opProfilesUpsert(_ context.Context, _ *peerConn, req *clefpb.RpcRequest) (proto.Message, error) {
+	var in clefpb.AgentProfile
+	if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+		return nil, err
+	}
+	if in.GetId() == "" {
+		return nil, fmt.Errorf("agent profile id is required")
+	}
+	g.stateMu.Lock()
+	g.profiles[in.GetId()] = &in
+	g.stateMu.Unlock()
+	return &in, nil
+}
+
+func (g *Gateway) opAutomationsList(_ context.Context, _ *peerConn, _ *clefpb.RpcRequest) (proto.Message, error) {
+	g.stateMu.RLock()
+	defer g.stateMu.RUnlock()
+	out := make([]*clefpb.Automation, 0, len(g.automations))
+	for _, a := range g.automations {
+		out = append(out, a)
+	}
+	return &clefpb.ListAutomationsResponse{Automations: out}, nil
+}
+
+func (g *Gateway) opAutomationsRun(_ context.Context, _ *peerConn, req *clefpb.RpcRequest) (proto.Message, error) {
+	var in clefpb.RunAutomationRequest
+	if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+		return nil, err
+	}
+	return &clefpb.TurnEvent{SessionId: "auto-" + in.GetAutomationId()}, nil
+}
+
+func (g *Gateway) opBrowserStatus(ctx context.Context, _ *peerConn, _ *clefpb.RpcRequest) (proto.Message, error) {
+	if g.cfg.Browser == nil {
+		return &clefpb.BrowserStatus{Connected: false}, nil
+	}
+	st := g.cfg.Browser.Status(ctx)
+	activeURL, pageTitle := "", ""
+	if len(st.Tabs) > 0 {
+		activeURL = st.Tabs[0].URL
+		pageTitle = st.Tabs[0].Title
+	}
+	return &clefpb.BrowserStatus{
+		Connected:   st.EmbeddedConnected || st.AttachAvailable || st.IsolatedRunning,
+		BrowserName: st.Mode,
+		ActiveUrl:   activeURL,
+		PageTitle:   pageTitle,
+	}, nil
+}
+
+func (g *Gateway) opBrowserAction(ctx context.Context, _ *peerConn, req *clefpb.RpcRequest) (proto.Message, error) {
+	var in clefpb.BrowserActionRequest
+	if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+		return nil, err
+	}
+	if g.cfg.Browser == nil {
+		return nil, fmt.Errorf("browser manager unavailable")
+	}
+	res, err := g.cfg.Browser.ExecuteManual(ctx, "", localbrowser.ActionInput{
+		Action: in.GetAction(), URL: in.GetTarget(), Text: in.GetValue(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &clefpb.BrowserActionResponse{Ok: res.Error == "", Detail: res.Title}, nil
+}
+
+func (g *Gateway) opBlobFetch(_ context.Context, conn *peerConn, req *clefpb.RpcRequest) (proto.Message, error) {
+	var in clefpb.BlobFetchRequest
+	if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+		return nil, err
+	}
+	if g.cfg.Sessions == nil {
+		return nil, fmt.Errorf("sessionlog unavailable")
+	}
+	data, err := g.cfg.Sessions.ReadAttachment(in.GetSessionId(), in.GetSha256())
+	if err != nil {
+		return nil, err
+	}
+	chunk, err := bus.EncodeBinaryChunk(in.GetSha256(), g.scrubber.ScrubBytes(data))
+	if err != nil {
+		return nil, err
+	}
+	if err := conn.sendFrame(bus.FrameKindBlobChunk, chunk); err != nil {
+		return nil, err
+	}
+	return &clefpb.BlobFetchResponse{
+		Sha256:     in.GetSha256(),
+		TotalBytes: uint64(len(data)),
+		MimeType:   "application/octet-stream",
+	}, nil
+}
+
+func (g *Gateway) opSettingsSetLocale(_ context.Context, _ *peerConn, req *clefpb.RpcRequest) (proto.Message, error) {
+	var in clefpb.LocaleSettings
+	if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+		return nil, err
+	}
+	g.stateMu.Lock()
+	if in.GetPrefSeq() >= g.localePrefSeq && in.GetLocale() != "" {
+		g.locale = in.GetLocale()
+		g.localePrefSeq = in.GetPrefSeq()
+	}
+	out := &clefpb.LocaleSettings{Locale: g.locale, PrefSeq: g.localePrefSeq}
+	g.stateMu.Unlock()
+	g.publishSync(clefpb.SyncTopic_SYNC_TOPIC_SETTINGS, clefpb.SyncDeltaOp_SYNC_DELTA_OP_LOCALE_UPDATED, "", out)
+	return out, nil
+}
+
+func (g *Gateway) opSettingsSetPermissionMode(_ context.Context, _ *peerConn, req *clefpb.RpcRequest) (proto.Message, error) {
+	var in clefpb.SetPermissionModeRequest
+	if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+		return nil, err
+	}
+	if in.GetMode() != clefpb.PermissionMode_PERMISSION_MODE_UNSPECIFIED {
+		g.stateMu.Lock()
+		g.permissionMode = in.GetMode()
+		g.stateMu.Unlock()
+	}
+	return &clefpb.SetPermissionModeRequest{Mode: g.currentPermissionMode()}, nil
+}

@@ -1,0 +1,10 @@
+{
+  "card.approvalTitle": "Solir High-Risk Approval Required",
+  "card.actionField": "Action: {{action}}",
+  "card.impactField": "Impact Scope: {{scope}}",
+  "card.taskField": "Task: {{taskId}}",
+  "card.approveBtn": "Approve & Resume",
+  "card.rejectBtn": "Reject",
+  "card.approvedNotice": "Approved by {{actor}} via {{channel}}. Resuming controlled execution.",
+  "card.rejectedNotice": "Rejected by {{actor}} via {{channel}}: {{comment}}"
+}

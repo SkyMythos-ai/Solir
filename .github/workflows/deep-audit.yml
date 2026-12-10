@@ -1,0 +1,67 @@
+name: Solir Deep Audit
+
+on:
+  schedule:
+    # Daily 03:00 CST (19:00 UTC)
+    - cron: "0 19 * * *"
+  workflow_dispatch:
+
+jobs:
+  deep-audit:
+    name: Deep Verification (NilAway, Formal TLA+/Lean 4, Fuzz, Deadcode)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Install Buf CLI
+        uses: bufbuild/buf-action@v1
+
+      - name: Install Go deep-audit tools
+        run: |
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          go install golang.org/x/tools/cmd/deadcode@latest
+          go install go.uber.org/nilaway/cmd/nilaway@latest
+
+      - name: Install TLA+ tools
+        run: |
+          mkdir -p "$HOME/.local/share/tla"
+          curl -fsSL -o "$HOME/.local/share/tla/tla2tools.jar" \
+            https://github.com/tlaplus/tlaplus/releases/latest/download/tla2tools.jar
+          echo "TLA2TOOLS_JAR=$HOME/.local/share/tla/tla2tools.jar" >> "$GITHUB_ENV"
+
+      - name: Install Node dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run Solir Deep Audit (make check-deep)
+        run: make check-deep
+
+      - name: Upload fuzz failure corpora (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-fuzz-testdata
+          path: "**/testdata/fuzz/**"
+          if-no-files-found: ignore
