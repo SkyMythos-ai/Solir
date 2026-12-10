@@ -3,7 +3,7 @@ import Foundation
 
 /// Manages the local `solird` Clef daemon over a 0600 Unix domain socket with stdin handshake,
 /// private NDJSON Keychain secret control stream, and ExitWithParent lifecycle (zero TCP ports).
-final class SolirdSidecarManager {
+final class SolirdSidecarManager: @unchecked Sendable {
     private var process: Process?
     private var stdinPipe: Pipe?
     private let stdinLock = NSLock()
@@ -12,6 +12,7 @@ final class SolirdSidecarManager {
     let trust = SolirTrustSigner()
     let link = SolirSocketLink()
     let vault = SolirKeychainVault()
+    let computerUse = SolirComputerUseManager()
 
     init() {
         let runDir = NSTemporaryDirectory()
@@ -67,7 +68,27 @@ final class SolirdSidecarManager {
         pipe.fileHandleForWriting.write(data)
     }
 
+    /// Streams host-owned embedded `cua-driver` socket availability to `solird` over stdin.
+    func syncComputerUse(active: Bool, socketPath: String, binaryPath: String, hostBundleId: String) {
+        stdinLock.lock()
+        defer { stdinLock.unlock() }
+        guard let pipe = stdinPipe else { return }
+        let payload: [String: Any] = [
+            "op": "computer_use.sync",
+            "computerUse": [
+                "active": active,
+                "socketPath": socketPath,
+                "binaryPath": binaryPath,
+                "hostBundleId": hostBundleId,
+            ],
+        ]
+        guard var data = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        data.append(0x0A)
+        pipe.fileHandleForWriting.write(data)
+    }
+
     func stop() {
+        computerUse.stop()
         link.close()
         stdinLock.lock()
         try? stdinPipe?.fileHandleForWriting.close()

@@ -20,6 +20,7 @@ func (g *Gateway) registerSandboxAndToolHandlers() {
 	g.handlers[clefpb.ClefOp_CLEF_OP_SANDBOX_ALLOW_DOMAIN] = g.opSandboxAllowDomain
 	g.handlers[clefpb.ClefOp_CLEF_OP_SANDBOX_REMOVE_DOMAIN] = g.opSandboxRemoveDomain
 	g.handlers[clefpb.ClefOp_CLEF_OP_SANDBOX_IMPORT_AUTH] = g.opSandboxImportAuth
+	g.handlers[clefpb.ClefOp_CLEF_OP_SANDBOX_SET_COMPUTER_USE] = g.opSandboxSetComputerUse
 
 	g.handlers[clefpb.ClefOp_CLEF_OP_TOOLS_LIST] = g.opToolsList
 	g.handlers[clefpb.ClefOp_CLEF_OP_TOOLS_SCAN] = g.opToolsScan
@@ -54,6 +55,23 @@ func (g *Gateway) opSandboxSetDiscovery(_ context.Context, _ *peerConn, req *cle
 	snap, err := g.cfg.Policy.SetDiscovery(in.GetAllowPathScan(), in.GetAllowAuthCheck())
 	if err != nil {
 		return nil, err
+	}
+	out := sandboxPolicyToPB(snap, g.cfg.UserHome)
+	g.publishSync(clefpb.SyncTopic_SYNC_TOPIC_SANDBOX, clefpb.SyncDeltaOp_SYNC_DELTA_OP_SANDBOX_UPDATED, "", out)
+	return out, nil
+}
+
+func (g *Gateway) opSandboxSetComputerUse(_ context.Context, _ *peerConn, req *clefpb.RpcRequest) (proto.Message, error) {
+	var in clefpb.SetComputerUseRequest
+	if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+		return nil, err
+	}
+	snap, err := g.cfg.Policy.SetComputerUse(in.GetEnabled())
+	if err != nil {
+		return nil, err
+	}
+	if g.cfg.ComputerUse != nil {
+		g.cfg.ComputerUse.SetEnabled(in.GetEnabled())
 	}
 	out := sandboxPolicyToPB(snap, g.cfg.UserHome)
 	g.publishSync(clefpb.SyncTopic_SYNC_TOPIC_SANDBOX, clefpb.SyncDeltaOp_SYNC_DELTA_OP_SANDBOX_UPDATED, "", out)

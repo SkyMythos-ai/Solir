@@ -103,6 +103,7 @@ func renderSeatbeltProfile(spec ExecSpec, profileHome, tmpDir string) string {
 	} else {
 		b.WriteString("(allow network* (local ip \"localhost:*\") (remote ip \"localhost:*\"))\n")
 	}
+	writeComputerUseSeatbeltRules(&b, spec)
 	return b.String()
 }
 
@@ -128,6 +129,41 @@ func writeDenySubpathRule(b *strings.Builder, rawPath string) {
 	if resolved != clean {
 		if escRes, ok := escapeSBPLString(resolved); ok {
 			fmt.Fprintf(b, "(deny file-read* file-write* (subpath \"%s\"))\n", escRes)
+		}
+	}
+}
+
+func writeComputerUseSeatbeltRules(b *strings.Builder, spec ExecSpec) {
+	if spec.ComputerUseSocket == "" || spec.ComputerUseBinary == "" {
+		return
+	}
+	writeLiteralRule(b, "file-read* file-map-executable", spec.ComputerUseBinary)
+	writeLiteralRule(b, "file-read* file-write*", spec.ComputerUseSocket)
+	writeUnixSocketOutboundRule(b, spec.ComputerUseSocket)
+}
+
+func writeLiteralRule(b *strings.Builder, ops, rawPath string) {
+	clean := filepath.Clean(rawPath)
+	if escaped, ok := escapeSBPLString(clean); ok {
+		fmt.Fprintf(b, "(allow %s (literal \"%s\"))\n", ops, escaped)
+	}
+	resolved := resolveWithExistingAncestor(clean)
+	if resolved != clean {
+		if escRes, ok := escapeSBPLString(resolved); ok {
+			fmt.Fprintf(b, "(allow %s (literal \"%s\"))\n", ops, escRes)
+		}
+	}
+}
+
+func writeUnixSocketOutboundRule(b *strings.Builder, rawPath string) {
+	clean := filepath.Clean(rawPath)
+	if escaped, ok := escapeSBPLString(clean); ok {
+		fmt.Fprintf(b, "(allow network-outbound (local unix-socket (literal \"%s\")))\n", escaped)
+	}
+	resolved := resolveWithExistingAncestor(clean)
+	if resolved != clean {
+		if escRes, ok := escapeSBPLString(resolved); ok {
+			fmt.Fprintf(b, "(allow network-outbound (local unix-socket (literal \"%s\")))\n", escRes)
 		}
 	}
 }

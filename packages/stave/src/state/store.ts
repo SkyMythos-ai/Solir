@@ -60,6 +60,8 @@ export function createInitialState(capabilities: Capabilities): StaveState {
     isStreaming: false,
     permissionMode: "standard",
     sandbox: null,
+    computerUseHost: null,
+    computerUseBusy: false,
     tools: [],
     miseDetected: false,
     toolInstallLogs: {},

@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -79,7 +80,7 @@ func PrepareEphemeralRun(spec AgentRunSpec) (*PreparedRun, error) {
 	if err := writeRunConfigs(ephemeralDir, parsed, out); err != nil {
 		return nil, err
 	}
-	applyCLIBindings(parsed.cli, out)
+	applyCLIBindings(parsed, out)
 	return out, nil
 }
 
@@ -108,8 +109,8 @@ func writeRunConfigs(ephemeralDir string, spec validatedRunSpec, out *PreparedRu
 	return nil
 }
 
-func applyCLIBindings(cli string, out *PreparedRun) {
-	switch cli {
+func applyCLIBindings(spec validatedRunSpec, out *PreparedRun) {
+	switch spec.cli {
 	case "claude":
 		if out.SettingsPath != "" {
 			out.CLIArgs = append(out.CLIArgs, "--settings", out.SettingsPath)
@@ -123,10 +124,36 @@ func applyCLIBindings(cli string, out *PreparedRun) {
 		}
 		if out.MCPPath != "" {
 			out.EnvOverlay["SOLIR_CODEX_MCP_CONFIG"] = out.MCPPath
+			appendCodexMCPFlags(spec.mcpServers, &out.CLIArgs)
 		}
 	case "gemini", "grok":
 		if out.MCPPath != "" {
 			out.EnvOverlay["SOLIR_MCP_CONFIG"] = out.MCPPath
+		}
+	}
+}
+
+func appendCodexMCPFlags(servers map[string]any, cliArgs *[]string) {
+	names := make([]string, 0, len(servers))
+	for name := range servers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		cfg, ok := servers[name].(map[string]any)
+		if !ok {
+			continue
+		}
+		cmd, _ := cfg["command"].(string)
+		if strings.TrimSpace(cmd) == "" {
+			continue
+		}
+		safeName := strings.ReplaceAll(strings.TrimSpace(name), "-", "_")
+		cmdLit, _ := json.Marshal(cmd)
+		*cliArgs = append(*cliArgs, "-c", fmt.Sprintf("mcp_servers.%s.command=%s", safeName, string(cmdLit)))
+		if args, ok := cfg["args"].([]string); ok {
+			argsLit, _ := json.Marshal(args)
+			*cliArgs = append(*cliArgs, "-c", fmt.Sprintf("mcp_servers.%s.args=%s", safeName, string(argsLit)))
 		}
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/SkyMythos-ai/skybot/internal/auth"
 	"github.com/SkyMythos-ai/skybot/internal/bus"
 	clefpb "github.com/SkyMythos-ai/skybot/internal/clef/pb"
+	"github.com/SkyMythos-ai/skybot/internal/computeruse"
 	"github.com/SkyMythos-ai/skybot/internal/localbrowser"
 	"github.com/SkyMythos-ai/skybot/internal/maas"
 	"github.com/SkyMythos-ai/skybot/internal/projects"
@@ -52,19 +53,20 @@ func (c *peerConn) sendProto(kind bus.FrameKind, msg proto.Message) error {
 
 // GatewayConfig bundles all domain dependencies injected into ClefGateway.
 type GatewayConfig struct {
-	SolirHome string
-	UserHome  string
-	Auth      *auth.Manager
-	Trust     *auth.TrustAuthority
-	Bus       *bus.EventBus
-	Sessions  *sessionlog.Store
-	Policy    *sandbox.PolicyStore
-	Driver    sandbox.Driver
-	Tools     *tools.Manager
-	Projects  *projects.Manager
-	Browser   *localbrowser.Manager
-	Loop      *supervisor.SessionLoop
-	Runs      *supervisor.RunCoordinator
+	SolirHome   string
+	UserHome    string
+	Auth        *auth.Manager
+	Trust       *auth.TrustAuthority
+	Bus         *bus.EventBus
+	Sessions    *sessionlog.Store
+	Policy      *sandbox.PolicyStore
+	Driver      sandbox.Driver
+	Tools       *tools.Manager
+	Projects    *projects.Manager
+	Browser     *localbrowser.Manager
+	ComputerUse *computeruse.Manager
+	Loop        *supervisor.SessionLoop
+	Runs        *supervisor.RunCoordinator
 }
 
 // Gateway is the single unified Clef Protobuf control plane for all 5 platforms.
@@ -129,8 +131,13 @@ func NewGateway(cfg GatewayConfig) (*Gateway, error) {
 	return g, nil
 }
 
-// Close shuts down the embedded NetworkProxy and SessionLoop cleanly.
+// Close shuts down the embedded NetworkProxy, ComputerUse proxy, and SessionLoop cleanly.
 func (g *Gateway) Close() error {
+	if g.cfg.ComputerUse != nil {
+		if err := g.cfg.ComputerUse.Close(); err != nil {
+			slog.Debug("computeruse close error", "err", err)
+		}
+	}
 	if g.cfg.Loop != nil {
 		g.cfg.Loop.Close()
 	}
@@ -138,6 +145,22 @@ func (g *Gateway) Close() error {
 		return g.proxy.Close()
 	}
 	return nil
+}
+
+// ApplyHostComputerUse updates the host-owned embedded cua-driver socket descriptor
+// received exclusively over the private Desktop Host -> solird stdin pipe.
+func (g *Gateway) ApplyHostComputerUse(ep computeruse.Endpoint) {
+	if g.cfg.ComputerUse == nil {
+		return
+	}
+	g.cfg.ComputerUse.ApplyHostEndpoint(ep)
+}
+
+func (g *Gateway) activeComputerUseEndpoint() (computeruse.Endpoint, bool) {
+	if g.cfg.ComputerUse == nil {
+		return computeruse.Endpoint{}, false
+	}
+	return g.cfg.ComputerUse.ActiveEndpoint()
 }
 
 // Scrubber exposes the gateway SecretScrubber so keychain updates refresh active masks.

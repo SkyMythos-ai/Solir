@@ -51,7 +51,7 @@ const desktopOnlyMethods = extractConstStringArray(tsSpec, "NATIVE_DESKTOP_ONLY_
 const desktopMethods = [...baseMethods, ...desktopOnlyMethods];
 const mobileMethods = [...baseMethods];
 
-if (baseMethods.length !== 16 || desktopOnlyMethods.length !== 2 || desktopMethods.length !== 18) {
+if (baseMethods.length !== 16 || desktopOnlyMethods.length !== 5 || desktopMethods.length !== 21) {
   console.error(
     `INV-10 FAIL: Unexpected native method counts (base=${baseMethods.length}, desktopOnly=${desktopOnlyMethods.length}, total=${desktopMethods.length})`
   );
@@ -206,5 +206,5 @@ for (const rel of [...webFiles, ...swiftFiles]) {
 }
 
 console.log(
-  `INV-10 + ANTI-HOLLOWING PARITY OK: Verified 18/18 desktop real dispatch branches (macOS single-channel solirBridge + Tauri), 16/16 truthful mobile parity (iOS/Android), 18/18 @solir/stave consumption, and ${idMatches.length} 1:1 React<->Swift components.`
+  `INV-10 + ANTI-HOLLOWING PARITY OK: Verified 21/21 desktop real dispatch branches (macOS single-channel solirBridge + Tauri), 16/16 truthful mobile parity (iOS/Android), 21/21 @solir/stave consumption, and ${idMatches.length} 1:1 React<->Swift components.`
 );

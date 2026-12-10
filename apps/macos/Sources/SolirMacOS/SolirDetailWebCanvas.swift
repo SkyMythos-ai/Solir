@@ -163,6 +163,9 @@ enum SolirNativeCommand: Sendable {
     case storageRemove(key: String)
     case filePickDirectory
     case fileOpenInHost(path: SolirNonEmptyPath)
+    case computerUseStatus
+    case computerUseSetEnabled(enabled: Bool)
+    case computerUseRequestPermissions
     case secureStorageHasKey(key: String)
     case secureStorageSetSecret(key: String, value: String)
     case secureStorageDeleteSecret(key: String)
@@ -259,6 +262,15 @@ enum SolirBridgeEnvelope: Sendable {
                 return .nativeError(cbId: cbId, message: "file.openInHost requires a non-empty path")
             }
             return .native(cbId: cbId, command: .fileOpenInHost(path: path))
+        case "computerUse.status":
+            return .native(cbId: cbId, command: .computerUseStatus)
+        case "computerUse.setEnabled":
+            guard let enabled = args["enabled"] as? Bool else {
+                return .nativeError(cbId: cbId, message: "Invalid args for computerUse.setEnabled")
+            }
+            return .native(cbId: cbId, command: .computerUseSetEnabled(enabled: enabled))
+        case "computerUse.requestPermissions":
+            return .native(cbId: cbId, command: .computerUseRequestPermissions)
         case "secureStorage.hasKey":
             guard let key = args["key"] as? String else {
                 return .nativeError(cbId: cbId, message: "Invalid args for secureStorage.hasKey")
@@ -459,6 +471,12 @@ struct SolirDetailWebCanvas: NSViewRepresentable {
                     NSWorkspace.shared.open(URL(fileURLWithPath: path.rawValue))
                 }
                 resolveNative(cbId: cbId, result: ["ok": true])
+            case .computerUseStatus:
+                resolveNative(cbId: cbId, result: sidecar.computerUse.status().asDictionary())
+            case .computerUseSetEnabled(let enabled):
+                handleComputerUseSetEnabled(cbId: cbId, enabled: enabled)
+            case .computerUseRequestPermissions:
+                handleComputerUseRequestPermissions(cbId: cbId)
             case .secureStorageHasKey(let key):
                 resolveNative(cbId: cbId, result: ["exists": sidecar.vault.hasKey(key)])
             case .secureStorageSetSecret(let key, let value):
@@ -506,6 +524,47 @@ struct SolirDetailWebCanvas: NSViewRepresentable {
                 panel.allowsMultipleSelection = false
                 let picked: String? = panel.runModal() == .OK ? panel.url?.path : nil
                 self?.resolveNative(cbId: cbId, result: ["path": picked as Any])
+            }
+        }
+
+        private func handleComputerUseSetEnabled(cbId: String, enabled: Bool) {
+            let sidecarRef = sidecar
+            Task.detached(priority: .userInitiated) { [weak self] in
+                let status = sidecarRef.computerUse.setEnabled(enabled) { active, sock, bin, bundleId in
+                    sidecarRef.syncComputerUse(
+                        active: active,
+                        socketPath: sock,
+                        binaryPath: bin,
+                        hostBundleId: bundleId
+                    )
+                }
+                await MainActor.run { [weak self] in
+                    self?.resolveNative(cbId: cbId, result: status.asDictionary())
+                }
+            }
+        }
+
+        private func handleComputerUseRequestPermissions(cbId: String) {
+            let sidecarRef = sidecar
+            Task { @MainActor [weak self] in
+                let res = sidecarRef.computerUse.requestPermissions()
+                if res.wasRunning {
+                    Task.detached(priority: .userInitiated) { [weak self] in
+                        let status = sidecarRef.computerUse.restartIfRunning { active, sock, bin, bundleId in
+                            sidecarRef.syncComputerUse(
+                                active: active,
+                                socketPath: sock,
+                                binaryPath: bin,
+                                hostBundleId: bundleId
+                            )
+                        }
+                        await MainActor.run { [weak self] in
+                            self?.resolveNative(cbId: cbId, result: status.asDictionary())
+                        }
+                    }
+                    return
+                }
+                self?.resolveNative(cbId: cbId, result: sidecarRef.computerUse.status().asDictionary())
             }
         }
 

@@ -155,6 +155,12 @@ export interface DiscoveryAccessState {
   readonly grantedAtUnix: number;
 }
 
+export interface ComputerUsePolicyState {
+  readonly enabled: boolean;
+  readonly updatedAtUnix: number;
+  readonly permissionMode: "standard";
+}
+
 export interface SandboxState {
   readonly rootPath: string;
   readonly isCustomRoot: boolean;
@@ -166,6 +172,7 @@ export interface SandboxState {
   readonly defaultDomains: readonly string[];
   readonly protectedPaths: readonly string[];
   readonly discovery: DiscoveryAccessState;
+  readonly computerUse: ComputerUsePolicyState;
 }
 
 export interface ToolInstallOption {

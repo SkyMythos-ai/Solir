@@ -30,6 +30,7 @@ import {
   parseThemePreference,
   type ApprovalDecision,
   type Capabilities,
+  type ComputerUseHostStatus,
   type LinkModule,
   type NativeModules,
   type TrustModule,
@@ -48,6 +49,21 @@ import {
 } from "./index";
 
 function makeInMemoryClefEnv(trustAuthorize?: TrustModule["authorize"]) {
+  const computerUseCalls: string[] = [];
+  let hostCuaStatus: ComputerUseHostStatus = {
+    available: true,
+    running: false,
+    accessibilityGranted: false,
+    screenRecordingGranted: false,
+    requiresPermissions: true,
+    attribution: "host",
+    binaryPath: "/Applications/Solir.app/Contents/Resources/cua-driver",
+    permissionMode: "standard",
+  };
+  const syncHostCua = (next: Partial<ComputerUseHostStatus>) => {
+    hostCuaStatus = { ...hostCuaStatus, ...next };
+    return hostCuaStatus;
+  };
   const storageMap = new Map<string, string>();
   const cacheMap = new Map<string, ArrayBuffer>();
   const listeners = new Set<(frame: ArrayBuffer) => void>();
@@ -188,6 +204,20 @@ function makeInMemoryClefEnv(trustAuthorize?: TrustModule["authorize"]) {
         },
         async openInHost() {},
       },
+      computerUse: {
+        async status() {
+          computerUseCalls.push("status");
+          return hostCuaStatus;
+        },
+        async setEnabled(enabled: boolean) {
+          computerUseCalls.push(`setEnabled:${enabled}`);
+          return syncHostCua({ running: enabled });
+        },
+        async requestPermissions() {
+          computerUseCalls.push("requestPermissions");
+          return syncHostCua({ accessibilityGranted: true, screenRecordingGranted: true });
+        },
+      },
     },
   };
 
@@ -201,7 +231,7 @@ function makeInMemoryClefEnv(trustAuthorize?: TrustModule["authorize"]) {
     prefersReducedMotion: false,
     viewportClass: "wide",
   };
-  return { native, capabilities, emitToClient, sentFrames };
+  return { native, capabilities, emitToClient, sentFrames, computerUseCalls };
 }
 
 describe("Stave x Clef Core Invariants (INV-02, INV-04, INV-05, INV-08, INV-09, INV-10)", () => {
@@ -701,4 +731,74 @@ describe("Stave x Clef Core Invariants (INV-02, INV-04, INV-05, INV-08, INV-09, 
 
     graph.dispose();
   });
+
+  it("Computer Use: toggles sandbox policy, syncs host daemon, and handles permission grants", async () => {
+    const env = makeInMemoryClefEnv();
+    const origSend = env.native.link.send.bind(env.native.link);
+    let persistedEnabled = false;
+    env.native.link.send = async (frame: ArrayBuffer) => {
+      const { frames } = decodeBinaryFramesChunked(new Uint8Array(frame));
+      for (const f of frames) {
+        if (f.kind !== FRAME_KIND.RPC_REQ) continue;
+        const req = decodeProtoFrame(RpcRequestSchema, f);
+        if (req.op === ClefOp.SANDBOX_SET_COMPUTER_USE) {
+          persistedEnabled = !persistedEnabled;
+          const payload = buildComputerUseSandboxPayload(persistedEnabled);
+          env.emitToClient(
+            encodeProtoFrame(FRAME_KIND.RPC_RES, RpcResponseSchema, {
+              reqId: req.reqId,
+              ok: true,
+              payload,
+            })
+          );
+          return;
+        }
+      }
+      await origSend(frame);
+    };
+
+    const graph = createObjectGraph(env);
+    await graph.dispatcher.dispatch({ kind: "session.bootstrap" });
+    expect(env.computerUseCalls).toEqual(["status"]);
+    expect(graph.getState().computerUseHost?.running).toBe(false);
+
+    await graph.dispatcher.dispatch({ kind: "sandbox.setComputerUse", enabled: true });
+    expect(graph.getState().sandbox?.computerUse.enabled).toBe(true);
+    expect(graph.getState().computerUseHost?.running).toBe(true);
+
+    await graph.dispatcher.dispatch({ kind: "computerUse.requestPermissions" });
+    expect(graph.getState().computerUseHost?.accessibilityGranted).toBe(true);
+    expect(graph.getState().computerUseHost?.screenRecordingGranted).toBe(true);
+
+    await graph.dispatcher.dispatch({ kind: "computerUse.refreshStatus" });
+    expect(env.computerUseCalls).toEqual([
+      "status",
+      "setEnabled:true",
+      "requestPermissions",
+      "status",
+    ]);
+
+    const parsedIntent = parseExternalAppIntent({ kind: "sandbox.setComputerUse", enabled: false });
+    expect(parsedIntent).toEqual({ kind: "sandbox.setComputerUse", enabled: false });
+    graph.dispose();
+  });
 });
+
+function buildComputerUseSandboxPayload(enabled: boolean): Uint8Array {
+  let updatedAtUnix = 0n;
+  if (enabled) {
+    updatedAtUnix = 1700000000n;
+  }
+  return toBinary(
+    SandboxSettingsSchema,
+    create(SandboxSettingsSchema, {
+      rootPath: "/tmp/sandbox",
+      activeProfileId: "default",
+      computerUse: {
+        enabled,
+        updatedAtUnix,
+        permissionMode: "standard",
+      },
+    })
+  );
+}

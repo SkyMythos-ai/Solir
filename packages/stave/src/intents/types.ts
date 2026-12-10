@@ -143,6 +143,9 @@ export type AppIntent =
       readonly toolId: string;
       readonly profileId?: string;
     } & JsonObject)
+  | ({ readonly kind: "sandbox.setComputerUse"; readonly enabled: boolean } & JsonObject)
+  | ({ readonly kind: "computerUse.refreshStatus" } & JsonObject)
+  | ({ readonly kind: "computerUse.requestPermissions" } & JsonObject)
   | ({ readonly kind: "tools.scan"; readonly includeAuthCheck?: boolean } & JsonObject)
   | ({
       readonly kind: "tools.setPath";

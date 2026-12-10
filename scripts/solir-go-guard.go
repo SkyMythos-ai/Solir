@@ -38,6 +38,7 @@ var (
 		"internal/projects":     true,
 		"internal/piruntime":    true,
 		"internal/localbrowser": true,
+		"internal/computeruse":  true,
 	}
 
 	criticalErrPackages = map[string]bool{

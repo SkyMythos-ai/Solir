@@ -51,6 +51,31 @@ func TestPolicyStoreProtectedPathsAndRelocation(t *testing.T) {
 	if !snap.IsCustomRoot || snap.RootPath != customRoot {
 		t.Fatalf("unexpected custom root state: %+v", snap)
 	}
+
+	if store.Snapshot().ComputerUse.Enabled || store.Snapshot().ComputerUse.PermissionMode != "standard" {
+		t.Fatalf("expected ComputerUse disabled & standard mode by default: %+v", store.Snapshot().ComputerUse)
+	}
+	enabledSnap, err := store.SetComputerUse(true)
+	if err != nil {
+		t.Fatalf("SetComputerUse(true): %v", err)
+	}
+	if !enabledSnap.ComputerUse.Enabled || enabledSnap.ComputerUse.UpdatedAtUnix == 0 || enabledSnap.ComputerUse.PermissionMode != "standard" {
+		t.Fatalf("unexpected enabled ComputerUse state: %+v", enabledSnap.ComputerUse)
+	}
+	reloaded, err := OpenPolicyStore(solirHome, userHome)
+	if err != nil {
+		t.Fatalf("reopen PolicyStore: %v", err)
+	}
+	if !reloaded.Snapshot().ComputerUse.Enabled {
+		t.Fatal("expected ComputerUse policy to persist across reopen")
+	}
+	disabledSnap, err := reloaded.SetComputerUse(false)
+	if err != nil {
+		t.Fatalf("SetComputerUse(false): %v", err)
+	}
+	if disabledSnap.ComputerUse.Enabled || disabledSnap.ComputerUse.UpdatedAtUnix != 0 {
+		t.Fatalf("expected disabled ComputerUse state: %+v", disabledSnap.ComputerUse)
+	}
 }
 
 func TestNetworkProxyAllowlistAndJustInTimeElevation(t *testing.T) {

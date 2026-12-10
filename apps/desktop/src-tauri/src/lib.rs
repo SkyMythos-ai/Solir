@@ -28,7 +28,7 @@ pub use bridge::{
 };
 use i18n_gen::SolirTextKey;
 use i18n_store::{DesktopI18nStore, NativeI18nSyncPacket};
-use sidecar::SolirdSidecar;
+use sidecar::{ComputerUseSidecar, SolirdSidecar};
 
 #[derive(Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -81,6 +81,7 @@ struct AppDesktopState {
     runtime: Mutex<DesktopShellRuntime>,
     i18n: Mutex<DesktopI18nStore>,
     sidecar: Arc<SolirdSidecar>,
+    computer_use: Arc<Mutex<ComputerUseSidecar>>,
 }
 
 #[tauri::command]
@@ -361,6 +362,11 @@ struct LinkSendArgs {
     frame_base64: String,
 }
 
+#[derive(Deserialize)]
+struct SetEnabledArgs {
+    enabled: bool,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum NativeCommand {
     CacheGet { handle: String },
@@ -371,6 +377,9 @@ enum NativeCommand {
     StorageRemove { key: String },
     FilePickDirectory { title: Option<String> },
     FileOpenInHost { path: NonEmptyPath },
+    ComputerUseStatus,
+    ComputerUseSetEnabled { enabled: bool },
+    ComputerUseRequestPermissions,
     SecureStorageHasKey { key: String },
     SecureStorageSetSecret { key: String, value: String },
     SecureStorageDeleteSecret { key: String },
@@ -442,6 +451,14 @@ fn parse_native_command(method: &str, args: serde_json::Value) -> Result<NativeC
             let path = NonEmptyPath::parse(&parsed.path)?;
             Ok(NativeCommand::FileOpenInHost { path })
         }
+        "computerUse.status" => Ok(NativeCommand::ComputerUseStatus),
+        "computerUse.setEnabled" => {
+            let parsed: SetEnabledArgs = parse_args(method, args)?;
+            Ok(NativeCommand::ComputerUseSetEnabled {
+                enabled: parsed.enabled,
+            })
+        }
+        "computerUse.requestPermissions" => Ok(NativeCommand::ComputerUseRequestPermissions),
         "secureStorage.hasKey" => {
             let parsed: KeyArgs = parse_args(method, args)?;
             Ok(NativeCommand::SecureStorageHasKey { key: parsed.key })
@@ -551,6 +568,42 @@ fn execute_native_command(
         NativeCommand::FileOpenInHost { path } => {
             open_path_in_host(&path)?;
             Ok(serde_json::json!({ "ok": true }))
+        }
+        NativeCommand::ComputerUseStatus => {
+            let mut guard = state
+                .computer_use
+                .lock()
+                .map_err(|_| "computer_use lock poisoned".to_string())?;
+            serde_json::to_value(guard.status()).map_err(|e| e.to_string())
+        }
+        NativeCommand::ComputerUseSetEnabled { enabled } => {
+            let (status, active, sock, bin) = {
+                let mut guard = state
+                    .computer_use
+                    .lock()
+                    .map_err(|_| "computer_use lock poisoned".to_string())?;
+                let st = guard.set_enabled(enabled);
+                (
+                    st.clone(),
+                    st.running,
+                    guard.socket_path.clone(),
+                    guard.binary_path.clone(),
+                )
+            };
+            state.sidecar.sync_computer_use(
+                active,
+                &sock,
+                &bin,
+                ComputerUseSidecar::host_bundle_id(),
+            )?;
+            serde_json::to_value(status).map_err(|e| e.to_string())
+        }
+        NativeCommand::ComputerUseRequestPermissions => {
+            let mut guard = state
+                .computer_use
+                .lock()
+                .map_err(|_| "computer_use lock poisoned".to_string())?;
+            serde_json::to_value(guard.request_permissions()).map_err(|e| e.to_string())
         }
         NativeCommand::SecureStorageHasKey { key } => {
             let guard = state
@@ -782,8 +835,10 @@ pub fn run_tauri_app() {
         eprintln!("solir-desktop: {err}");
         std::process::exit(1);
     }));
+    let computer_use = Arc::new(Mutex::new(ComputerUseSidecar::default()));
     let sidecar_for_exit = Arc::clone(&sidecar);
     let sidecar_for_setup = Arc::clone(&sidecar);
+    let computer_use_for_exit = Arc::clone(&computer_use);
 
     let app = tauri::Builder::default()
         .plugin(
@@ -799,6 +854,7 @@ pub fn run_tauri_app() {
             runtime: Mutex::new(runtime),
             i18n: Mutex::new(i18n_store),
             sidecar,
+            computer_use,
         })
         .register_uri_scheme_protocol("solir", |ctx, req| {
             let uri = req.uri().to_string();
@@ -933,6 +989,9 @@ pub fn run_tauri_app() {
 
     app.run(move |_handle, event| {
         if matches!(event, RunEvent::Exit) {
+            if let Ok(mut guard) = computer_use_for_exit.lock() {
+                guard.stop();
+            }
             sidecar_for_exit.stop();
         }
     });

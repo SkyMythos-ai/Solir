@@ -7,6 +7,7 @@ import (
 	"github.com/SkyMythos-ai/skybot/internal/auth"
 	"github.com/SkyMythos-ai/skybot/internal/bus"
 	"github.com/SkyMythos-ai/skybot/internal/clef"
+	"github.com/SkyMythos-ai/skybot/internal/computeruse"
 	"github.com/SkyMythos-ai/skybot/internal/localbrowser"
 	"github.com/SkyMythos-ai/skybot/internal/projects"
 	"github.com/SkyMythos-ai/skybot/internal/sandbox"
@@ -55,20 +56,24 @@ func Open(eng *supervisor.Engine) (*Runtime, error) {
 	projMgr := projects.NewManager(solirHome, userHome, nil)
 	browserMgr := localbrowser.NewManager(solirHome, userHome)
 	projMgr.SetBrowserManager(browserMgr)
+	cuaMgr := computeruse.NewManager()
+	cuaMgr.SetEnabled(policy.Snapshot().ComputerUse.Enabled)
+	projMgr.SetComputerUseManager(cuaMgr)
 	runCoord := supervisor.NewRunCoordinator(eb, sessStore)
 
 	gw, err := clef.NewGateway(clef.GatewayConfig{
-		SolirHome: solirHome,
-		UserHome:  userHome,
-		Auth:      authMgr,
-		Trust:     trust,
-		Bus:       eb,
-		Sessions:  sessStore,
-		Policy:    policy,
-		Tools:     toolMgr,
-		Projects:  projMgr,
-		Browser:   browserMgr,
-		Runs:      runCoord,
+		SolirHome:   solirHome,
+		UserHome:    userHome,
+		Auth:        authMgr,
+		Trust:       trust,
+		Bus:         eb,
+		Sessions:    sessStore,
+		Policy:      policy,
+		Tools:       toolMgr,
+		Projects:    projMgr,
+		Browser:     browserMgr,
+		ComputerUse: cuaMgr,
+		Runs:        runCoord,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create clef gateway: %w", err)

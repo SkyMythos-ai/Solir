@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use ed25519_dalek::{Signer, SigningKey};
 use rand::rngs::OsRng;
+use serde::Serialize;
 
 pub struct SolirdSidecar {
     pub socket_path: String,
@@ -102,6 +103,39 @@ impl SolirdSidecar {
         stdin
             .flush()
             .map_err(|e| format!("flush solird secrets.sync: {e}"))
+    }
+
+    /// Streams host-owned embedded `cua-driver` endpoint status to `solird` over stdin.
+    pub fn sync_computer_use(
+        &self,
+        active: bool,
+        socket_path: &str,
+        binary_path: &str,
+        host_bundle_id: &str,
+    ) -> Result<(), String> {
+        let mut guard = self
+            .stdin_guard
+            .lock()
+            .map_err(|_| "solird stdin lock poisoned".to_string())?;
+        let stdin = guard
+            .as_mut()
+            .ok_or_else(|| "solird stdin pipe closed".to_string())?;
+        let line = serde_json::json!({
+            "op": "computer_use.sync",
+            "computerUse": {
+                "active": active,
+                "socketPath": socket_path,
+                "binaryPath": binary_path,
+                "hostBundleId": host_bundle_id,
+            },
+        });
+        let encoded = format!("{line}\n");
+        stdin
+            .write_all(encoded.as_bytes())
+            .map_err(|e| format!("write solird computer_use.sync: {e}"))?;
+        stdin
+            .flush()
+            .map_err(|e| format!("flush solird computer_use.sync: {e}"))
     }
 
     pub fn sign_approval(&self, challenge_hash: &str, nonce: &str, grant_scope: &str) -> String {
@@ -227,4 +261,184 @@ fn resolve_solird_binary() -> Result<PathBuf, String> {
         }
     }
     Err("solird binary not found (run `make build` or set SOLIRD_BIN)".into())
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComputerUseHostStatus {
+    pub available: bool,
+    pub running: bool,
+    pub accessibility_granted: bool,
+    pub screen_recording_granted: bool,
+    pub requires_permissions: bool,
+    pub attribution: String,
+    pub binary_path: String,
+    pub permission_mode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Manages an embedded `cua-driver serve --embedded` child process on desktop hosts.
+#[derive(Default)]
+pub struct ComputerUseSidecar {
+    child: Option<Child>,
+    pub socket_path: String,
+    pub binary_path: String,
+    last_error: Option<String>,
+}
+
+impl ComputerUseSidecar {
+    pub fn host_bundle_id() -> &'static str {
+        "ai.solir.desktop"
+    }
+
+    pub fn is_running(&mut self) -> bool {
+        if let Some(child) = self.child.as_mut() {
+            match child.try_wait() {
+                Ok(None) => return true,
+                Ok(Some(_)) | Err(_) => {
+                    self.child = None;
+                    self.socket_path.clear();
+                    self.binary_path.clear();
+                }
+            }
+        }
+        false
+    }
+
+    pub fn status(&mut self) -> ComputerUseHostStatus {
+        let running = self.is_running();
+        let resolved = resolve_cua_driver_binary();
+        let available = resolved.is_some();
+        let binary_path = resolved
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let attribution = if available { "host" } else { "unavailable" };
+        ComputerUseHostStatus {
+            available,
+            running,
+            accessibility_granted: true,
+            screen_recording_granted: true,
+            requires_permissions: false,
+            attribution: attribution.to_string(),
+            binary_path,
+            permission_mode: "standard".to_string(),
+            error: self.last_error.clone(),
+        }
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) -> ComputerUseHostStatus {
+        if !enabled {
+            self.stop();
+            return self.status();
+        }
+        if self.is_running() && !self.socket_path.is_empty() && !self.binary_path.is_empty() {
+            return self.status();
+        }
+        let Some(bin) = resolve_cua_driver_binary() else {
+            self.last_error = Some("cua-driver binary not found in bundle or PATH".into());
+            return self.status();
+        };
+        let sock = std::env::temp_dir()
+            .join(format!(
+                "solir-tauri-cua-{}-{}.sock",
+                std::process::id(),
+                Instant::now().elapsed().as_nanos()
+            ))
+            .to_string_lossy()
+            .into_owned();
+        let _ = std::fs::remove_file(&sock);
+
+        let child = Command::new(&bin)
+            .args([
+                "serve",
+                "--embedded",
+                "--permission-mode",
+                "standard",
+                "--host-bundle-id",
+                Self::host_bundle_id(),
+                "--socket",
+                &sock,
+            ])
+            .env("CUA_DRIVER_EMBEDDED", "1")
+            .env("CUA_DRIVER_HOST_BUNDLE_ID", Self::host_bundle_id())
+            .env("CUA_DRIVER_PERMISSION_MODE", "standard")
+            .env("CUA_DRIVER_DISABLE_SCREENCAPTURE", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+
+        let mut spawned = match child {
+            Ok(c) => c,
+            Err(err) => {
+                self.last_error = Some(format!("failed to launch cua-driver: {err}"));
+                return self.status();
+            }
+        };
+
+        if let Err(err) = wait_for_socket_ready(&sock, Duration::from_secs(4)) {
+            let _ = spawned.kill();
+            let _ = spawned.wait();
+            let _ = std::fs::remove_file(&sock);
+            self.last_error = Some(err);
+            return self.status();
+        }
+
+        self.child = Some(spawned);
+        self.socket_path = sock;
+        self.binary_path = bin.to_string_lossy().into_owned();
+        self.last_error = None;
+        self.status()
+    }
+
+    pub fn request_permissions(&mut self) -> ComputerUseHostStatus {
+        self.status()
+    }
+
+    pub fn stop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        if !self.socket_path.is_empty() {
+            let _ = std::fs::remove_file(&self.socket_path);
+        }
+        self.socket_path.clear();
+        self.binary_path.clear();
+        self.last_error = None;
+    }
+}
+
+impl Drop for ComputerUseSidecar {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn resolve_cua_driver_binary() -> Option<PathBuf> {
+    if let Ok(env_bin) = std::env::var("CUA_DRIVER_PATH") {
+        let p = PathBuf::from(env_bin.trim());
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let bin_name = if cfg!(windows) { "cua-driver.exe" } else { "cua-driver" };
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join(bin_name));
+            candidates.push(dir.join("binaries").join(bin_name));
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        candidates.push(PathBuf::from(home).join(".local").join("bin").join(bin_name));
+    }
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            candidates.push(dir.join(bin_name));
+        }
+    }
+    candidates.into_iter().find(|c| c.is_file())
 }

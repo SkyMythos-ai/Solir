@@ -33,6 +33,24 @@ export interface FileModule {
   openInHost(path: string): Promise<void>;
 }
 
+export interface ComputerUseHostStatus {
+  readonly available: boolean;
+  readonly running: boolean;
+  readonly accessibilityGranted: boolean;
+  readonly screenRecordingGranted: boolean;
+  readonly requiresPermissions: boolean;
+  readonly attribution: "host" | "unavailable";
+  readonly binaryPath: string;
+  readonly permissionMode: "standard";
+  readonly error?: string;
+}
+
+export interface ComputerUseModule {
+  status(): Promise<ComputerUseHostStatus>;
+  setEnabled(enabled: boolean): Promise<ComputerUseHostStatus>;
+  requestPermissions(): Promise<ComputerUseHostStatus>;
+}
+
 export interface SecureStorageModule {
   hasKey(key: string): Promise<boolean>;
   setSecret(key: string, value: string): Promise<void>;
@@ -109,6 +127,7 @@ export interface NativeBaseModules {
 
 export interface NativeDesktopModules {
   readonly file?: FileModule;
+  readonly computerUse?: ComputerUseModule;
 }
 
 export interface NativeModules extends NativeBaseModules {
@@ -134,7 +153,13 @@ export const NATIVE_BASE_METHODS = [
   "trust.authorize",
 ] as const;
 
-export const NATIVE_DESKTOP_ONLY_METHODS = ["file.pickDirectory", "file.openInHost"] as const;
+export const NATIVE_DESKTOP_ONLY_METHODS = [
+  "file.pickDirectory",
+  "file.openInHost",
+  "computerUse.status",
+  "computerUse.setEnabled",
+  "computerUse.requestPermissions",
+] as const;
 
 export const NATIVE_SPEC_METHODS = [
   ...NATIVE_BASE_METHODS,

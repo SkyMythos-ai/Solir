@@ -127,6 +127,41 @@ func TestDarwinSeatbeltEnforcesDualBoundaryIsolation(t *testing.T) {
 	}
 }
 
+func TestDarwinSeatbeltComputerUseSocketRules(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "sandbox-root")
+	layout, err := NewLayout(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpDir := t.TempDir()
+	profileHome := layout.ProfileHome("default")
+
+	disabledProfile := renderSeatbeltProfile(ExecSpec{
+		SessionID: "sess-cua-off",
+		ProfileID: "default",
+		Layout:    layout,
+	}, profileHome, tmpDir)
+	if strings.Contains(disabledProfile, "unix-socket") {
+		t.Fatalf("did not expect unix-socket rule when ComputerUse is disabled:\n%s", disabledProfile)
+	}
+
+	sockPath := filepath.Join(tmpDir, "solir-cua.sock")
+	binPath := filepath.Join(tmpDir, "cua-driver")
+	enabledProfile := renderSeatbeltProfile(ExecSpec{
+		SessionID:         "sess-cua-on",
+		ProfileID:         "default",
+		Layout:            layout,
+		ComputerUseSocket: sockPath,
+		ComputerUseBinary: binPath,
+	}, profileHome, tmpDir)
+	if !strings.Contains(enabledProfile, `(allow network-outbound (local unix-socket (literal "`+sockPath+`")))`) {
+		t.Fatalf("expected explicit literal unix-socket Seatbelt rule, got:\n%s", enabledProfile)
+	}
+	if !strings.Contains(enabledProfile, `(allow file-read* file-map-executable (literal "`+binPath+`"))`) {
+		t.Fatalf("expected explicit literal cua-driver binary rule, got:\n%s", enabledProfile)
+	}
+}
+
 func FuzzRenderSeatbeltProfile(f *testing.F) {
 	f.Add(`/tmp/work"dir`)
 	f.Add(`/tmp/work\dir`)

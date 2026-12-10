@@ -9,6 +9,7 @@ import type {
 import {
   parseApprovalDecision,
   parseBooleanField,
+  parseComputerUseHostStatus,
   parseMacOSBridgePacket,
   parseOptionalStringField,
   parseStringField,
@@ -105,6 +106,36 @@ function createBridgeDispatcher(bridge: MacOSBridgeHandler) {
   return { invoke, link };
 }
 
+function createMacOSDesktopModule(
+  invoke: (method: string, args?: Record<string, unknown>) => Promise<unknown>
+): NativeModules["desktop"] {
+  return {
+    file: {
+      async pickDirectory() {
+        const raw = await invoke("file.pickDirectory").catch(() => null);
+        return parseOptionalStringField(raw, "path");
+      },
+      async openInHost(path: string) {
+        await invoke("file.openInHost", { path }).catch(() => null);
+      },
+    },
+    computerUse: {
+      async status() {
+        const raw = await invoke("computerUse.status").catch(() => null);
+        return parseComputerUseHostStatus(raw);
+      },
+      async setEnabled(enabled: boolean) {
+        const raw = await invoke("computerUse.setEnabled", { enabled }).catch(() => null);
+        return parseComputerUseHostStatus(raw);
+      },
+      async requestPermissions() {
+        const raw = await invoke("computerUse.requestPermissions").catch(() => null);
+        return parseComputerUseHostStatus(raw);
+      },
+    },
+  };
+}
+
 export function createMacOSNativeModules(dom: WebViewDomHelpers): NativeModules | null {
   const bridge = getMacOSBridge();
   if (!bridge) return null;
@@ -180,16 +211,6 @@ export function createMacOSNativeModules(dom: WebViewDomHelpers): NativeModules 
         return parseApprovalDecision(raw);
       },
     },
-    desktop: {
-      file: {
-        async pickDirectory() {
-          const raw = await invoke("file.pickDirectory").catch(() => null);
-          return parseOptionalStringField(raw, "path");
-        },
-        async openInHost(path: string) {
-          await invoke("file.openInHost", { path }).catch(() => null);
-        },
-      },
-    },
+    desktop: createMacOSDesktopModule(invoke),
   };
 }

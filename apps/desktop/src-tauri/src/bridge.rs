@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use native_modules::{HandleStore, IrohP2PConfig, SolirNativeCore, SolirPairingTicket};
 use serde::{Deserialize, Serialize};
 
-pub const SUPPORTED_NATIVE_METHODS: [&str; 18] = [
+pub const SUPPORTED_NATIVE_METHODS: [&str; 21] = [
     "cache.get",
     "cache.put",
     "cache.evict",
@@ -18,6 +18,9 @@ pub const SUPPORTED_NATIVE_METHODS: [&str; 18] = [
     "storage.remove",
     "file.pickDirectory",
     "file.openInHost",
+    "computerUse.status",
+    "computerUse.setEnabled",
+    "computerUse.requestPermissions",
     "secureStorage.hasKey",
     "secureStorage.setSecret",
     "secureStorage.deleteSecret",
@@ -390,7 +393,7 @@ mod tests {
 
     #[test]
     fn windows_and_linux_shells_satisfy_native_spec_and_inv13() {
-        assert_eq!(SUPPORTED_NATIVE_METHODS.len(), 18);
+        assert_eq!(SUPPORTED_NATIVE_METHODS.len(), 21);
 
         let mut win = DesktopShellRuntime::new(DesktopTargetOS::Windows, None);
         assert!(win.capabilities.supports_mica_or_backdrop);

@@ -85,6 +85,14 @@ async function runBootstrap(ctx: ControllerContext): Promise<void> {
       ...cliPatch,
       activeSessionId: resolveActiveSessionId(parsed.sessions, current.activeSessionId),
     });
+    const hostCua = ctx.native.desktop.computerUse;
+    if (hostCua) {
+      let hostStatus = await hostCua.status();
+      if (parsed.sandbox?.computerUse.enabled) {
+        hostStatus = await hostCua.setEnabled(true);
+      }
+      ctx.store.setState({ computerUseHost: hostStatus });
+    }
     await ctx.clef.sendSyncHello(
       [
         {

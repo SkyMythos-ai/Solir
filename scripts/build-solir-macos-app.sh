@@ -24,6 +24,19 @@ cp "$ROOT_DIR/bin/solird" "$APP_DIR/Contents/Resources/solird"
 rm -rf "$APP_DIR/Contents/Resources/canvas-dist"
 cp -R "$ROOT_DIR/apps/canvas/dist" "$APP_DIR/Contents/Resources/canvas-dist"
 
+CUA_DRIVER_SRC="${CUA_DRIVER_BIN:-$(command -v cua-driver 2>/dev/null || echo "$HOME/.local/bin/cua-driver")}"
+if [[ -x "$CUA_DRIVER_SRC" ]]; then
+  echo "[solir-macos] Bundling embedded cua-driver from $CUA_DRIVER_SRC..."
+  cp "$CUA_DRIVER_SRC" "$APP_DIR/Contents/Resources/cua-driver"
+  chmod +x "$APP_DIR/Contents/Resources/cua-driver"
+  codesign --force --sign - "$APP_DIR/Contents/Resources/cua-driver" >/dev/null 2>&1 || true
+elif [[ "${SOLIR_REQUIRE_CUA_DRIVER:-0}" == "1" ]]; then
+  echo "[solir-macos] ERROR: cua-driver binary not found (set CUA_DRIVER_BIN)" >&2
+  exit 1
+else
+  echo "[solir-macos] WARNING: cua-driver not found; Computer Use will fall back to runtime PATH discovery"
+fi
+
 ACTOOL_BIN="$(xcrun --find actool 2>/dev/null || echo /Applications/Xcode.app/Contents/Developer/usr/bin/actool)"
 if [[ -d "$ROOT_DIR/apps/macos/Resources/Assets.xcassets" && -x "$ACTOOL_BIN" ]]; then
   echo "[solir-macos] Compiling dual-appearance Assets.xcassets -> Assets.car..."

@@ -78,6 +78,12 @@ func TestAuthorizeOpEnforcesTwoTierNativeMatrix(t *testing.T) {
 	if code, _, _, ok := AuthorizeOp(udsPeer, clefpb.ClefOp_CLEF_OP_SANDBOX_GRANT_PATH); !ok || code != clefpb.StatusCode_STATUS_CODE_OK {
 		t.Fatalf("expected unix-socket to be allowed on TrustLocalHostOnly, got ok=%v code=%v", ok, code)
 	}
+	if code, _, _, ok := AuthorizeOp(mobilePeer, clefpb.ClefOp_CLEF_OP_SANDBOX_SET_COMPUTER_USE); ok || code != clefpb.StatusCode_STATUS_CODE_PERMISSION_DENIED {
+		t.Fatalf("expected remote mobile to be denied on SANDBOX_SET_COMPUTER_USE, got ok=%v code=%v", ok, code)
+	}
+	if code, _, _, ok := AuthorizeOp(udsPeer, clefpb.ClefOp_CLEF_OP_SANDBOX_SET_COMPUTER_USE); !ok || code != clefpb.StatusCode_STATUS_CODE_OK {
+		t.Fatalf("expected unix-socket to be allowed on SANDBOX_SET_COMPUTER_USE, got ok=%v code=%v", ok, code)
+	}
 }
 
 func TestGatewayRejectsRemoteLocalHostOpsAndSyncsHostSecrets(t *testing.T) {

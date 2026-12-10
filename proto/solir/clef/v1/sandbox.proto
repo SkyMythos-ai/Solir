@@ -43,6 +43,12 @@ message DiscoveryAccess {
   int64 granted_at_unix = 3;
 }
 
+message ComputerUsePolicy {
+  bool enabled = 1;
+  int64 updated_at_unix = 2;
+  string permission_mode = 3;
+}
+
 message SandboxSettings {
   string root_path = 1;
   bool is_custom_root = 2;
@@ -54,6 +60,7 @@ message SandboxSettings {
   repeated string default_domains = 8;
   repeated string protected_paths = 9;
   DiscoveryAccess discovery = 10;
+  ComputerUsePolicy computer_use = 11;
 }
 
 message SandboxGetRequest {}
@@ -65,6 +72,10 @@ message MoveSandboxRequest {
 message SetDiscoveryAccessRequest {
   bool allow_path_scan = 1;
   bool allow_auth_check = 2;
+}
+
+message SetComputerUseRequest {
+  bool enabled = 1;
 }
 
 message GrantPathRequest {

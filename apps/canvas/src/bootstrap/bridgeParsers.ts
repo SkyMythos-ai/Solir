@@ -4,6 +4,7 @@ import {
   NATIVE_COMPONENT_IDS,
   type ApprovalDecision,
   type ApprovalGrantScope,
+  type ComputerUseHostStatus,
   type NativeComponentId,
 } from "@solir/native-spec";
 import { NATIVE_I18N_BUNDLED_SEQ } from "@solir/i18n";
@@ -113,5 +114,40 @@ export function parseCachedHostI18nMeta(raw: unknown): ParsedHostI18nMeta | null
     revision: raw.revision,
     otaEpoch: readNumberField(raw.otaEpoch, 1),
     bundledSeq: readNumberField(raw.bundledSeq, NATIVE_I18N_BUNDLED_SEQ),
+  };
+}
+
+function readBoolField(raw: Record<string, unknown>, field: string, fallback: boolean): boolean {
+  if (typeof raw[field] === "boolean") return raw[field];
+  return fallback;
+}
+
+export function parseComputerUseHostStatus(raw: unknown): ComputerUseHostStatus {
+  if (!isRecord(raw)) {
+    return {
+      available: false,
+      running: false,
+      accessibilityGranted: false,
+      screenRecordingGranted: false,
+      requiresPermissions: false,
+      attribution: "unavailable",
+      binaryPath: "",
+      permissionMode: "standard",
+    };
+  }
+  let attribution: ComputerUseHostStatus["attribution"] = "unavailable";
+  if (raw.attribution === "host") {
+    attribution = "host";
+  }
+  return {
+    available: readBoolField(raw, "available", false),
+    running: readBoolField(raw, "running", false),
+    accessibilityGranted: readBoolField(raw, "accessibilityGranted", false),
+    screenRecordingGranted: readBoolField(raw, "screenRecordingGranted", false),
+    requiresPermissions: readBoolField(raw, "requiresPermissions", false),
+    attribution,
+    binaryPath: parseStringField(raw, "binaryPath"),
+    permissionMode: "standard",
+    error: parseOptionalStringField(raw, "error") ?? undefined,
   };
 }

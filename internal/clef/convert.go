@@ -29,6 +29,10 @@ func sandboxPolicyToPB(snap sandbox.PersistedPolicy, userHome string) *clefpb.Sa
 			ProjectId: d.ProjectID,
 		})
 	}
+	permMode := snap.ComputerUse.PermissionMode
+	if permMode == "" {
+		permMode = "standard"
+	}
 	return &clefpb.SandboxSettings{
 		RootPath:        snap.RootPath,
 		IsCustomRoot:    snap.IsCustomRoot,
@@ -45,6 +49,11 @@ func sandboxPolicyToPB(snap sandbox.PersistedPolicy, userHome string) *clefpb.Sa
 			AllowPathScan:  snap.Discovery.AllowPathScan,
 			AllowAuthCheck: snap.Discovery.AllowAuthCheck,
 			GrantedAtUnix:  snap.Discovery.GrantedAtUnix,
+		},
+		ComputerUse: &clefpb.ComputerUsePolicy{
+			Enabled:        snap.ComputerUse.Enabled,
+			UpdatedAtUnix:  snap.ComputerUse.UpdatedAtUnix,
+			PermissionMode: permMode,
 		},
 	}
 }

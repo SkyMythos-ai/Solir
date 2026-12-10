@@ -20,18 +20,20 @@ const (
 
 // ExecSpec describes a command launched inside Solir's dual-boundary sandbox.
 type ExecSpec struct {
-	SessionID   string
-	ProfileID   string
-	WorkDir     string
-	Binary      string
-	Args        []string
-	Env         map[string]string
-	Layout      *SandboxLayout
-	UserHome    string
-	Grants      []PathGrant
-	ProxyURL    string
-	ProxyPort   int
-	AllowDirect bool // false enforces loopback-only network through NetworkProxy
+	SessionID         string
+	ProfileID         string
+	WorkDir           string
+	Binary            string
+	Args              []string
+	Env               map[string]string
+	Layout            *SandboxLayout
+	UserHome          string
+	Grants            []PathGrant
+	ProxyURL          string
+	ProxyPort         int
+	AllowDirect       bool // false enforces loopback-only network through NetworkProxy
+	ComputerUseSocket string
+	ComputerUseBinary string
 }
 
 // PreparedCmd wraps an *exec.Cmd and a cleanup function for ephemeral sandbox policy files.

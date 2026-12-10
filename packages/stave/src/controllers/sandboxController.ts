@@ -9,6 +9,7 @@ import {
   RemoveDomainRequestSchema,
   RevokePathRequestSchema,
   SandboxSettingsSchema,
+  SetComputerUseRequestSchema,
   SetDiscoveryAccessRequestSchema,
   type GrantScopeName,
   type PathAccessName,
@@ -27,6 +28,9 @@ type SandboxHandlers = Pick<
   | "sandbox.allowDomain"
   | "sandbox.removeDomain"
   | "sandbox.importAuth"
+  | "sandbox.setComputerUse"
+  | "computerUse.refreshStatus"
+  | "computerUse.requestPermissions"
   | "workspace.openInHost"
 >;
 
@@ -97,9 +101,65 @@ function createPathHandlers(
   };
 }
 
+function createComputerUseHandlers(
+  ctx: ControllerContext
+): Pick<
+  SandboxHandlers,
+  "sandbox.setComputerUse" | "computerUse.refreshStatus" | "computerUse.requestPermissions"
+> {
+  return {
+    "sandbox.setComputerUse": async (intent) => {
+      ctx.store.setState({ computerUseBusy: true });
+      try {
+        await runWithErrorToast(ctx, "Failed to update Computer Use setting", async () => {
+          const res = await ctx.clef.call({
+            op: ClefOp.SANDBOX_SET_COMPUTER_USE,
+            reqSchema: SetComputerUseRequestSchema,
+            reqInit: { enabled: intent.enabled },
+            resSchema: SandboxSettingsSchema,
+          });
+          ctx.store.setState({ sandbox: mapSandboxSettings(res) });
+          const hostCua = ctx.native.desktop.computerUse;
+          if (!hostCua) return;
+          const hostStatus = await hostCua.setEnabled(intent.enabled);
+          ctx.store.setState({ computerUseHost: hostStatus });
+          if (intent.enabled && !hostStatus.running && hostStatus.error) {
+            ctx.showToast(hostStatus.error);
+          }
+        });
+      } finally {
+        ctx.store.setState({ computerUseBusy: false });
+      }
+    },
+    "computerUse.refreshStatus": async () => {
+      const hostCua = ctx.native.desktop.computerUse;
+      if (!hostCua) return;
+      const hostStatus = await hostCua.status();
+      ctx.store.setState({ computerUseHost: hostStatus });
+    },
+    "computerUse.requestPermissions": async () => {
+      const hostCua = ctx.native.desktop.computerUse;
+      if (!hostCua) return;
+      ctx.store.setState({ computerUseBusy: true });
+      try {
+        let hostStatus = await hostCua.requestPermissions();
+        const policyEnabled = ctx.store.getState().sandbox?.computerUse.enabled ?? false;
+        const permsReady = hostStatus.accessibilityGranted && hostStatus.screenRecordingGranted;
+        if (policyEnabled && permsReady && !hostStatus.running) {
+          hostStatus = await hostCua.setEnabled(true);
+        }
+        ctx.store.setState({ computerUseHost: hostStatus });
+      } finally {
+        ctx.store.setState({ computerUseBusy: false });
+      }
+    },
+  };
+}
+
 export function createSandboxHandlers(ctx: ControllerContext): SandboxHandlers {
   return {
     ...createPathHandlers(ctx),
+    ...createComputerUseHandlers(ctx),
     "sandbox.moveRoot": (intent) =>
       runWithErrorToast(ctx, "Failed to move sandbox root", async () => {
         const res = await ctx.clef.call({

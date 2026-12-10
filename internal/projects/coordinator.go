@@ -61,6 +61,7 @@ type CoordinatorTurnRequest struct {
 	ResumeSessionID string
 	BridgeURL       string
 	BridgeToken     string
+	ComputerUseMCP  map[string]any
 	Env             map[string]string
 }
 
@@ -164,6 +165,7 @@ type validatedCoordinatorTurnRequest struct {
 	resumeSessionID string
 	bridgeURL       string
 	bridgeToken     string
+	computerUseMCP  map[string]any
 	env             map[string]string
 }
 
@@ -185,6 +187,7 @@ func parseCoordinatorTurnRequest(req CoordinatorTurnRequest) (validatedCoordinat
 		resumeSessionID: strings.TrimSpace(req.ResumeSessionID),
 		bridgeURL:       strings.TrimSpace(req.BridgeURL),
 		bridgeToken:     strings.TrimSpace(req.BridgeToken),
+		computerUseMCP:  req.ComputerUseMCP,
 		env:             req.Env,
 	}, nil
 }
@@ -370,9 +373,9 @@ func buildClaudeCLIArgs(req validatedCoordinatorTurnRequest, sysPrompt, skybotBi
 	if sysPrompt != "" {
 		args = append(args, "--append-system-prompt", sysPrompt)
 	}
-	if hasBridge && req.projectStateDir != "" {
+	if (hasBridge || len(req.computerUseMCP) > 0) && req.projectStateDir != "" {
 		mcpPath := filepath.Join(req.projectStateDir, "coordinator_mcp.json")
-		if err := writeClaudeMCPConfig(mcpPath, skybotBin, req.bridgeURL, req.bridgeToken); err == nil {
+		if err := writeClaudeMCPConfig(mcpPath, skybotBin, req.bridgeURL, req.bridgeToken, hasBridge, req.computerUseMCP); err == nil {
 			args = append(args, "--mcp-config", mcpPath)
 		}
 	}
@@ -398,6 +401,16 @@ func buildCodexCLIArgs(req validatedCoordinatorTurnRequest, sysPrompt, skybotBin
 			"-c", "mcp_servers.skybot_coordinator.command="+string(cmdLit),
 			"-c", "mcp_servers.skybot_coordinator.args="+string(argsLit),
 		)
+	}
+	if len(req.computerUseMCP) > 0 {
+		if cuaCmd, ok := req.computerUseMCP["command"].(string); ok && cuaCmd != "" {
+			cmdLit, _ := json.Marshal(cuaCmd)
+			args = append(args, "-c", "mcp_servers.cua_driver.command="+string(cmdLit))
+			if cuaArgs, ok := req.computerUseMCP["args"].([]string); ok {
+				argsLit, _ := json.Marshal(cuaArgs)
+				args = append(args, "-c", "mcp_servers.cua_driver.args="+string(argsLit))
+			}
+		}
 	}
 	if req.model != "" {
 		args = append(args, "-m", req.model)
@@ -439,17 +452,22 @@ func buildQwenCLIArgs(req validatedCoordinatorTurnRequest, sysPrompt string) []s
 	return args
 }
 
-func writeClaudeMCPConfig(path, skybotBin, bridgeURL, bridgeToken string) error {
+func writeClaudeMCPConfig(path, skybotBin, bridgeURL, bridgeToken string, includeBridge bool, cuaMCP map[string]any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
+	servers := map[string]any{}
+	if includeBridge {
+		servers["skybot-coordinator"] = map[string]any{
+			"command": skybotBin,
+			"args":    []string{"coordinator-mcp", "--bridge-url", bridgeURL, "--bridge-token", bridgeToken},
+		}
+	}
+	if len(cuaMCP) > 0 {
+		servers["cua-driver"] = cuaMCP
+	}
 	payload, err := json.MarshalIndent(map[string]any{
-		"mcpServers": map[string]any{
-			"skybot-coordinator": map[string]any{
-				"command": skybotBin,
-				"args":    []string{"coordinator-mcp", "--bridge-url", bridgeURL, "--bridge-token", bridgeToken},
-			},
-		},
+		"mcpServers": servers,
 	}, "", "  ")
 	if err != nil {
 		return err

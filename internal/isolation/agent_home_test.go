@@ -76,4 +76,23 @@ func TestPrepareEphemeralRunL0Validation(t *testing.T) {
 	if !strings.HasPrefix(prep.RunDir, home) || len(prep.CLIArgs) < 2 || prep.CLIArgs[0] != "--settings" {
 		t.Fatalf("unexpected normalized PreparedRun: %+v", prep)
 	}
+
+	codexPrep, err := PrepareEphemeralRun(AgentRunSpec{
+		RunID:     "run-codex-cua",
+		SolirHome: home,
+		CLI:       "codex",
+		MCPServers: map[string]any{
+			"cua-driver": map[string]any{
+				"command": "/Applications/Solir.app/Contents/Resources/cua-driver",
+				"args":    []string{"mcp", "--embedded", "--socket", "/tmp/cua.sock"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("PrepareEphemeralRun(codex): %v", err)
+	}
+	joinedArgs := strings.Join(codexPrep.CLIArgs, " ")
+	if !strings.Contains(joinedArgs, `mcp_servers.cua_driver.command=`) || !strings.Contains(joinedArgs, `mcp_servers.cua_driver.args=`) {
+		t.Fatalf("expected codex inline mcp_servers flags for cua-driver, got %v", codexPrep.CLIArgs)
+	}
 }

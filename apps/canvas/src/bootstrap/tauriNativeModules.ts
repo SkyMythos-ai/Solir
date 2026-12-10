@@ -10,6 +10,7 @@ import { createDevNativeModules } from "@solir/dev-host-modules";
 import {
   parseApprovalDecision,
   parseBooleanField,
+  parseComputerUseHostStatus,
   parseOptionalStringField,
 } from "./bridgeParsers";
 import { createMacOSNativeModules } from "./macosNativeModules";
@@ -224,6 +225,29 @@ export function createHostNativeModules(): NativeModules {
           await tauri
             .invoke("stave_native_invoke", { method: "file.openInHost", args: { path } })
             .catch(() => null);
+        },
+      },
+      computerUse: {
+        async status() {
+          const raw = await tauri
+            .invoke("stave_native_invoke", { method: "computerUse.status", args: {} })
+            .catch(() => null);
+          return parseComputerUseHostStatus(raw);
+        },
+        async setEnabled(enabled: boolean) {
+          const raw = await tauri
+            .invoke("stave_native_invoke", { method: "computerUse.setEnabled", args: { enabled } })
+            .catch(() => null);
+          return parseComputerUseHostStatus(raw);
+        },
+        async requestPermissions() {
+          const raw = await tauri
+            .invoke("stave_native_invoke", {
+              method: "computerUse.requestPermissions",
+              args: {},
+            })
+            .catch(() => null);
+          return parseComputerUseHostStatus(raw);
         },
       },
     },

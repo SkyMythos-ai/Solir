@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	clefpb "github.com/SkyMythos-ai/skybot/internal/clef/pb"
+	"github.com/SkyMythos-ai/skybot/internal/computeruse"
 	"github.com/SkyMythos-ai/skybot/internal/isolation"
 	"github.com/SkyMythos-ai/skybot/internal/sandbox"
 	"github.com/SkyMythos-ai/skybot/internal/sessionlog"
@@ -352,10 +353,12 @@ func (g *Gateway) executeAgentTurn(ctx context.Context, conn *peerConn, sessionI
 }
 
 func (g *Gateway) runSandboxedTool(ctx context.Context, sessionID, runID, toolID, prompt string, sendReq *clefpb.SendPromptRequest) (string, error) {
+	ep, mcpServers := g.prepareComputerUseForRun()
 	prep, err := isolation.PrepareEphemeralRun(isolation.AgentRunSpec{
-		RunID:     runID,
-		SolirHome: g.cfg.SolirHome,
-		CLI:       toolID,
+		RunID:      runID,
+		SolirHome:  g.cfg.SolirHome,
+		CLI:        toolID,
+		MCPServers: mcpServers,
 	})
 	if err != nil {
 		return "", err
@@ -371,9 +374,7 @@ func (g *Gateway) runSandboxedTool(ctx context.Context, sessionID, runID, toolID
 	snap := g.cfg.Policy.Snapshot()
 	fullPrompt := appendAttachmentsToPrompt(prompt, sendReq.GetAttachments())
 	args := append(append([]string(nil), prep.CLIArgs...), buildToolPromptArgs(toolID, fullPrompt, sendReq.GetModel(), sendReq.GetEffort())...)
-	envOverlay := make(map[string]string, len(prep.EnvOverlay)+8)
-	maps.Copy(envOverlay, prep.EnvOverlay)
-	maps.Copy(envOverlay, g.RuntimeSecrets())
+	envOverlay := buildToolEnvOverlay(prep.EnvOverlay, ep, g.RuntimeSecrets())
 	g.applyMaasRunBinding(toolID, sendReq.GetModel(), envOverlay, &args)
 
 	workDir := ""
@@ -381,16 +382,18 @@ func (g *Gateway) runSandboxedTool(ctx context.Context, sessionID, runID, toolID
 		workDir = g.ProjectDir(pid)
 	}
 	prepared, err := g.cfg.Driver.Prepare(ctx, sandbox.ExecSpec{
-		SessionID: sessionID,
-		ProfileID: snap.ActiveProfileID,
-		WorkDir:   workDir,
-		Binary:    binPath,
-		Args:      args,
-		Env:       envOverlay,
-		Layout:    layout,
-		UserHome:  g.cfg.UserHome,
-		Grants:    snap.PathGrants,
-		ProxyURL:  g.ProxyURL(),
+		SessionID:         sessionID,
+		ProfileID:         snap.ActiveProfileID,
+		WorkDir:           workDir,
+		Binary:            binPath,
+		Args:              args,
+		Env:               envOverlay,
+		Layout:            layout,
+		UserHome:          g.cfg.UserHome,
+		Grants:            snap.PathGrants,
+		ProxyURL:          g.ProxyURL(),
+		ComputerUseSocket: ep.SocketPath,
+		ComputerUseBinary: ep.BinaryPath,
 	})
 	if err != nil {
 		return "", err
@@ -401,6 +404,31 @@ func (g *Gateway) runSandboxedTool(ctx context.Context, sessionID, runID, toolID
 		return runErr.Error(), runErr
 	}
 	return strings.TrimSpace(string(out)), runErr
+}
+
+func (g *Gateway) prepareComputerUseForRun() (computeruse.Endpoint, map[string]any) {
+	ep, ok := g.activeComputerUseEndpoint()
+	if !ok || g.cfg.ComputerUse == nil {
+		return computeruse.Endpoint{}, nil
+	}
+	cuaCfg, ok := g.cfg.ComputerUse.MCPServerConfig()
+	if !ok {
+		return computeruse.Endpoint{}, nil
+	}
+	return ep, map[string]any{"cua-driver": cuaCfg}
+}
+
+func buildToolEnvOverlay(prepEnv map[string]string, ep computeruse.Endpoint, secrets map[string]string) map[string]string {
+	envOverlay := make(map[string]string, len(prepEnv)+len(secrets)+4)
+	maps.Copy(envOverlay, prepEnv)
+	if ep.Active {
+		envOverlay["CUA_DRIVER_EMBEDDED"] = "1"
+		if ep.HostBundleID != "" {
+			envOverlay["CUA_DRIVER_HOST_BUNDLE_ID"] = ep.HostBundleID
+		}
+	}
+	maps.Copy(envOverlay, secrets)
+	return envOverlay
 }
 
 func appendAttachmentsToPrompt(prompt string, attachments []string) string {

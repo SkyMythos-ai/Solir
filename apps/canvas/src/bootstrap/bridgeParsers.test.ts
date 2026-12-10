@@ -3,6 +3,7 @@ import {
   parseApprovalDecision,
   parseBooleanField,
   parseCachedHostI18nMeta,
+  parseComputerUseHostStatus,
   parseMacOSBridgePacket,
   parseOptionalStringField,
   parseRegisteredComponentIds,
@@ -101,6 +102,40 @@ describe("Canvas Bootstrap L0 Host Bridge Parsers", () => {
       revision: "rev-1",
       otaEpoch: 1,
       bundledSeq: 1,
+    });
+
+    expect(parseComputerUseHostStatus(null)).toEqual({
+      available: false,
+      running: false,
+      accessibilityGranted: false,
+      screenRecordingGranted: false,
+      requiresPermissions: false,
+      attribution: "unavailable",
+      binaryPath: "",
+      permissionMode: "standard",
+    });
+
+    expect(
+      parseComputerUseHostStatus({
+        available: true,
+        running: true,
+        accessibilityGranted: true,
+        screenRecordingGranted: false,
+        requiresPermissions: true,
+        attribution: "host",
+        binaryPath: "/Applications/Solir.app/Contents/Resources/cua-driver",
+        error: "Screen Recording missing",
+      })
+    ).toEqual({
+      available: true,
+      running: true,
+      accessibilityGranted: true,
+      screenRecordingGranted: false,
+      requiresPermissions: true,
+      attribution: "host",
+      binaryPath: "/Applications/Solir.app/Contents/Resources/cua-driver",
+      permissionMode: "standard",
+      error: "Screen Recording missing",
     });
   });
 });

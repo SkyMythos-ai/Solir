@@ -187,6 +187,12 @@ const CORE_EXTERNAL_PARSERS: Readonly<
     toolId: reqStr(o, "toolId", "sandbox.importAuth"),
     profileId: optStr(o, "profileId", "sandbox.importAuth"),
   }),
+  "sandbox.setComputerUse": (o) => ({
+    kind: "sandbox.setComputerUse",
+    enabled: reqBool(o, "enabled", "sandbox.setComputerUse"),
+  }),
+  "computerUse.refreshStatus": () => ({ kind: "computerUse.refreshStatus" }),
+  "computerUse.requestPermissions": () => ({ kind: "computerUse.requestPermissions" }),
   "tools.scan": (o) => ({
     kind: "tools.scan",
     includeAuthCheck: optBool(o, "includeAuthCheck", "tools.scan"),

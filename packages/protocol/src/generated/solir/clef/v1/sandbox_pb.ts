@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file solir/clef/v1/sandbox.proto.
  */
 export const file_solir_clef_v1_sandbox: GenFile = /*@__PURE__*/
-  fileDesc("Chtzb2xpci9jbGVmL3YxL3NhbmRib3gucHJvdG8SDXNvbGlyLmNsZWYudjEiPQoOU2FuZGJveFByb2ZpbGUSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIRCglob21lX3BhdGgYAyABKAkihgEKCVBhdGhHcmFudBIMCgRwYXRoGAEgASgJEi0KBmFjY2VzcxgCIAEoDjIdLnNvbGlyLmNsZWYudjEuUGF0aEFjY2Vzc01vZGUSKAoFc2NvcGUYAyABKA4yGS5zb2xpci5jbGVmLnYxLkdyYW50U2NvcGUSEgoKcHJvamVjdF9pZBgEIAEoCSJYCgpEb21haW5SdWxlEgwKBGhvc3QYASABKAkSKAoFc2NvcGUYAiABKA4yGS5zb2xpci5jbGVmLnYxLkdyYW50U2NvcGUSEgoKcHJvamVjdF9pZBgDIAEoCSJdCg9EaXNjb3ZlcnlBY2Nlc3MSFwoPYWxsb3dfcGF0aF9zY2FuGAEgASgIEhgKEGFsbG93X2F1dGhfY2hlY2sYAiABKAgSFwoPZ3JhbnRlZF9hdF91bml4GAMgASgDIv8CCg9TYW5kYm94U2V0dGluZ3MSEQoJcm9vdF9wYXRoGAEgASgJEhYKDmlzX2N1c3RvbV9yb290GAIgASgIEjAKBmRyaXZlchgDIAEoDjIgLnNvbGlyLmNsZWYudjEuU2FuZGJveERyaXZlcktpbmQSGQoRYWN0aXZlX3Byb2ZpbGVfaWQYBCABKAkSLwoIcHJvZmlsZXMYBSADKAsyHS5zb2xpci5jbGVmLnYxLlNhbmRib3hQcm9maWxlEi0KC3BhdGhfZ3JhbnRzGAYgAygLMhguc29saXIuY2xlZi52MS5QYXRoR3JhbnQSLwoMZG9tYWluX3J1bGVzGAcgAygLMhkuc29saXIuY2xlZi52MS5Eb21haW5SdWxlEhcKD2RlZmF1bHRfZG9tYWlucxgIIAMoCRIXCg9wcm90ZWN0ZWRfcGF0aHMYCSADKAkSMQoJZGlzY292ZXJ5GAogASgLMh4uc29saXIuY2xlZi52MS5EaXNjb3ZlcnlBY2Nlc3MiEwoRU2FuZGJveEdldFJlcXVlc3QiKwoSTW92ZVNhbmRib3hSZXF1ZXN0EhUKDW5ld19yb290X3BhdGgYASABKAkiTgoZU2V0RGlzY292ZXJ5QWNjZXNzUmVxdWVzdBIXCg9hbGxvd19wYXRoX3NjYW4YASABKAgSGAoQYWxsb3dfYXV0aF9jaGVjaxgCIAEoCCKNAQoQR3JhbnRQYXRoUmVxdWVzdBIMCgRwYXRoGAEgASgJEi0KBmFjY2VzcxgCIAEoDjIdLnNvbGlyLmNsZWYudjEuUGF0aEFjY2Vzc01vZGUSKAoFc2NvcGUYAyABKA4yGS5zb2xpci5jbGVmLnYxLkdyYW50U2NvcGUSEgoKcHJvamVjdF9pZBgEIAEoCSI1ChFSZXZva2VQYXRoUmVxdWVzdBIMCgRwYXRoGAEgASgJEhIKCnByb2plY3RfaWQYAiABKAkiYAoSQWxsb3dEb21haW5SZXF1ZXN0EgwKBGhvc3QYASABKAkSKAoFc2NvcGUYAiABKA4yGS5zb2xpci5jbGVmLnYxLkdyYW50U2NvcGUSEgoKcHJvamVjdF9pZBgDIAEoCSI3ChNSZW1vdmVEb21haW5SZXF1ZXN0EgwKBGhvc3QYASABKAkSEgoKcHJvamVjdF9pZBgCIAEoCSI4ChFJbXBvcnRBdXRoUmVxdWVzdBISCgpwcm9maWxlX2lkGAEgASgJEg8KB3Rvb2xfaWQYAiABKAkiYQoSSW1wb3J0QXV0aFJlc3BvbnNlEhAKCGltcG9ydGVkGAEgASgIEhIKCnByb2ZpbGVfaWQYAiABKAkSDwoHdG9vbF9pZBgDIAEoCRIUCgxjb3BpZWRfZmlsZXMYBCADKAkqhQEKEVNhbmRib3hEcml2ZXJLaW5kEiMKH1NBTkRCT1hfRFJJVkVSX0tJTkRfVU5TUEVDSUZJRUQQABIhCh1TQU5EQk9YX0RSSVZFUl9LSU5EX09TX05BVElWRRABEigKJFNBTkRCT1hfRFJJVkVSX0tJTkRfTUlDUk9WTV9SRVNFUlZFRBACKnMKDlBhdGhBY2Nlc3NNb2RlEiAKHFBBVEhfQUNDRVNTX01PREVfVU5TUEVDSUZJRUQQABIeChpQQVRIX0FDQ0VTU19NT0RFX1JFQURfT05MWRABEh8KG1BBVEhfQUNDRVNTX01PREVfUkVBRF9XUklURRACQjhaNmdpdGh1Yi5jb20vU2t5TXl0aG9zLWFpL3NreWJvdC9pbnRlcm5hbC9jbGVmL3BiO2NsZWZwYmIGcHJvdG8z", [file_solir_clef_v1_approvals]);
+  fileDesc("Chtzb2xpci9jbGVmL3YxL3NhbmRib3gucHJvdG8SDXNvbGlyLmNsZWYudjEiPQoOU2FuZGJveFByb2ZpbGUSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIRCglob21lX3BhdGgYAyABKAkihgEKCVBhdGhHcmFudBIMCgRwYXRoGAEgASgJEi0KBmFjY2VzcxgCIAEoDjIdLnNvbGlyLmNsZWYudjEuUGF0aEFjY2Vzc01vZGUSKAoFc2NvcGUYAyABKA4yGS5zb2xpci5jbGVmLnYxLkdyYW50U2NvcGUSEgoKcHJvamVjdF9pZBgEIAEoCSJYCgpEb21haW5SdWxlEgwKBGhvc3QYASABKAkSKAoFc2NvcGUYAiABKA4yGS5zb2xpci5jbGVmLnYxLkdyYW50U2NvcGUSEgoKcHJvamVjdF9pZBgDIAEoCSJdCg9EaXNjb3ZlcnlBY2Nlc3MSFwoPYWxsb3dfcGF0aF9zY2FuGAEgASgIEhgKEGFsbG93X2F1dGhfY2hlY2sYAiABKAgSFwoPZ3JhbnRlZF9hdF91bml4GAMgASgDIlYKEUNvbXB1dGVyVXNlUG9saWN5Eg8KB2VuYWJsZWQYASABKAgSFwoPdXBkYXRlZF9hdF91bml4GAIgASgDEhcKD3Blcm1pc3Npb25fbW9kZRgDIAEoCSK3AwoPU2FuZGJveFNldHRpbmdzEhEKCXJvb3RfcGF0aBgBIAEoCRIWCg5pc19jdXN0b21fcm9vdBgCIAEoCBIwCgZkcml2ZXIYAyABKA4yIC5zb2xpci5jbGVmLnYxLlNhbmRib3hEcml2ZXJLaW5kEhkKEWFjdGl2ZV9wcm9maWxlX2lkGAQgASgJEi8KCHByb2ZpbGVzGAUgAygLMh0uc29saXIuY2xlZi52MS5TYW5kYm94UHJvZmlsZRItCgtwYXRoX2dyYW50cxgGIAMoCzIYLnNvbGlyLmNsZWYudjEuUGF0aEdyYW50Ei8KDGRvbWFpbl9ydWxlcxgHIAMoCzIZLnNvbGlyLmNsZWYudjEuRG9tYWluUnVsZRIXCg9kZWZhdWx0X2RvbWFpbnMYCCADKAkSFwoPcHJvdGVjdGVkX3BhdGhzGAkgAygJEjEKCWRpc2NvdmVyeRgKIAEoCzIeLnNvbGlyLmNsZWYudjEuRGlzY292ZXJ5QWNjZXNzEjYKDGNvbXB1dGVyX3VzZRgLIAEoCzIgLnNvbGlyLmNsZWYudjEuQ29tcHV0ZXJVc2VQb2xpY3kiEwoRU2FuZGJveEdldFJlcXVlc3QiKwoSTW92ZVNhbmRib3hSZXF1ZXN0EhUKDW5ld19yb290X3BhdGgYASABKAkiTgoZU2V0RGlzY292ZXJ5QWNjZXNzUmVxdWVzdBIXCg9hbGxvd19wYXRoX3NjYW4YASABKAgSGAoQYWxsb3dfYXV0aF9jaGVjaxgCIAEoCCIoChVTZXRDb21wdXRlclVzZVJlcXVlc3QSDwoHZW5hYmxlZBgBIAEoCCKNAQoQR3JhbnRQYXRoUmVxdWVzdBIMCgRwYXRoGAEgASgJEi0KBmFjY2VzcxgCIAEoDjIdLnNvbGlyLmNsZWYudjEuUGF0aEFjY2Vzc01vZGUSKAoFc2NvcGUYAyABKA4yGS5zb2xpci5jbGVmLnYxLkdyYW50U2NvcGUSEgoKcHJvamVjdF9pZBgEIAEoCSI1ChFSZXZva2VQYXRoUmVxdWVzdBIMCgRwYXRoGAEgASgJEhIKCnByb2plY3RfaWQYAiABKAkiYAoSQWxsb3dEb21haW5SZXF1ZXN0EgwKBGhvc3QYASABKAkSKAoFc2NvcGUYAiABKA4yGS5zb2xpci5jbGVmLnYxLkdyYW50U2NvcGUSEgoKcHJvamVjdF9pZBgDIAEoCSI3ChNSZW1vdmVEb21haW5SZXF1ZXN0EgwKBGhvc3QYASABKAkSEgoKcHJvamVjdF9pZBgCIAEoCSI4ChFJbXBvcnRBdXRoUmVxdWVzdBISCgpwcm9maWxlX2lkGAEgASgJEg8KB3Rvb2xfaWQYAiABKAkiYQoSSW1wb3J0QXV0aFJlc3BvbnNlEhAKCGltcG9ydGVkGAEgASgIEhIKCnByb2ZpbGVfaWQYAiABKAkSDwoHdG9vbF9pZBgDIAEoCRIUCgxjb3BpZWRfZmlsZXMYBCADKAkqhQEKEVNhbmRib3hEcml2ZXJLaW5kEiMKH1NBTkRCT1hfRFJJVkVSX0tJTkRfVU5TUEVDSUZJRUQQABIhCh1TQU5EQk9YX0RSSVZFUl9LSU5EX09TX05BVElWRRABEigKJFNBTkRCT1hfRFJJVkVSX0tJTkRfTUlDUk9WTV9SRVNFUlZFRBACKnMKDlBhdGhBY2Nlc3NNb2RlEiAKHFBBVEhfQUNDRVNTX01PREVfVU5TUEVDSUZJRUQQABIeChpQQVRIX0FDQ0VTU19NT0RFX1JFQURfT05MWRABEh8KG1BBVEhfQUNDRVNTX01PREVfUkVBRF9XUklURRACQjhaNmdpdGh1Yi5jb20vU2t5TXl0aG9zLWFpL3NreWJvdC9pbnRlcm5hbC9jbGVmL3BiO2NsZWZwYmIGcHJvdG8z", [file_solir_clef_v1_approvals]);
 
 /**
  * @generated from message solir.clef.v1.SandboxProfile
@@ -128,6 +128,33 @@ export const DiscoveryAccessSchema: GenMessage<DiscoveryAccess> = /*@__PURE__*/
   messageDesc(file_solir_clef_v1_sandbox, 3);
 
 /**
+ * @generated from message solir.clef.v1.ComputerUsePolicy
+ */
+export type ComputerUsePolicy = Message<"solir.clef.v1.ComputerUsePolicy"> & {
+  /**
+   * @generated from field: bool enabled = 1;
+   */
+  enabled: boolean;
+
+  /**
+   * @generated from field: int64 updated_at_unix = 2;
+   */
+  updatedAtUnix: bigint;
+
+  /**
+   * @generated from field: string permission_mode = 3;
+   */
+  permissionMode: string;
+};
+
+/**
+ * Describes the message solir.clef.v1.ComputerUsePolicy.
+ * Use `create(ComputerUsePolicySchema)` to create a new message.
+ */
+export const ComputerUsePolicySchema: GenMessage<ComputerUsePolicy> = /*@__PURE__*/
+  messageDesc(file_solir_clef_v1_sandbox, 4);
+
+/**
  * @generated from message solir.clef.v1.SandboxSettings
  */
 export type SandboxSettings = Message<"solir.clef.v1.SandboxSettings"> & {
@@ -180,6 +207,11 @@ export type SandboxSettings = Message<"solir.clef.v1.SandboxSettings"> & {
    * @generated from field: solir.clef.v1.DiscoveryAccess discovery = 10;
    */
   discovery?: DiscoveryAccess | undefined;
+
+  /**
+   * @generated from field: solir.clef.v1.ComputerUsePolicy computer_use = 11;
+   */
+  computerUse?: ComputerUsePolicy | undefined;
 };
 
 /**
@@ -187,7 +219,7 @@ export type SandboxSettings = Message<"solir.clef.v1.SandboxSettings"> & {
  * Use `create(SandboxSettingsSchema)` to create a new message.
  */
 export const SandboxSettingsSchema: GenMessage<SandboxSettings> = /*@__PURE__*/
-  messageDesc(file_solir_clef_v1_sandbox, 4);
+  messageDesc(file_solir_clef_v1_sandbox, 5);
 
 /**
  * @generated from message solir.clef.v1.SandboxGetRequest
@@ -200,7 +232,7 @@ export type SandboxGetRequest = Message<"solir.clef.v1.SandboxGetRequest"> & {
  * Use `create(SandboxGetRequestSchema)` to create a new message.
  */
 export const SandboxGetRequestSchema: GenMessage<SandboxGetRequest> = /*@__PURE__*/
-  messageDesc(file_solir_clef_v1_sandbox, 5);
+  messageDesc(file_solir_clef_v1_sandbox, 6);
 
 /**
  * @generated from message solir.clef.v1.MoveSandboxRequest
@@ -217,7 +249,7 @@ export type MoveSandboxRequest = Message<"solir.clef.v1.MoveSandboxRequest"> & {
  * Use `create(MoveSandboxRequestSchema)` to create a new message.
  */
 export const MoveSandboxRequestSchema: GenMessage<MoveSandboxRequest> = /*@__PURE__*/
-  messageDesc(file_solir_clef_v1_sandbox, 6);
+  messageDesc(file_solir_clef_v1_sandbox, 7);
 
 /**
  * @generated from message solir.clef.v1.SetDiscoveryAccessRequest
@@ -239,7 +271,24 @@ export type SetDiscoveryAccessRequest = Message<"solir.clef.v1.SetDiscoveryAcces
  * Use `create(SetDiscoveryAccessRequestSchema)` to create a new message.
  */
 export const SetDiscoveryAccessRequestSchema: GenMessage<SetDiscoveryAccessRequest> = /*@__PURE__*/
-  messageDesc(file_solir_clef_v1_sandbox, 7);
+  messageDesc(file_solir_clef_v1_sandbox, 8);
+
+/**
+ * @generated from message solir.clef.v1.SetComputerUseRequest
+ */
+export type SetComputerUseRequest = Message<"solir.clef.v1.SetComputerUseRequest"> & {
+  /**
+   * @generated from field: bool enabled = 1;
+   */
+  enabled: boolean;
+};
+
+/**
+ * Describes the message solir.clef.v1.SetComputerUseRequest.
+ * Use `create(SetComputerUseRequestSchema)` to create a new message.
+ */
+export const SetComputerUseRequestSchema: GenMessage<SetComputerUseRequest> = /*@__PURE__*/
+  messageDesc(file_solir_clef_v1_sandbox, 9);
 
 /**
  * @generated from message solir.clef.v1.GrantPathRequest
@@ -271,7 +320,7 @@ export type GrantPathRequest = Message<"solir.clef.v1.GrantPathRequest"> & {
  * Use `create(GrantPathRequestSchema)` to create a new message.
  */
 export const GrantPathRequestSchema: GenMessage<GrantPathRequest> = /*@__PURE__*/
-  messageDesc(file_solir_clef_v1_sandbox, 8);
+  messageDesc(file_solir_clef_v1_sandbox, 10);
 
 /**
  * @generated from message solir.clef.v1.RevokePathRequest
@@ -293,7 +342,7 @@ export type RevokePathRequest = Message<"solir.clef.v1.RevokePathRequest"> & {
  * Use `create(RevokePathRequestSchema)` to create a new message.
  */
 export const RevokePathRequestSchema: GenMessage<RevokePathRequest> = /*@__PURE__*/
-  messageDesc(file_solir_clef_v1_sandbox, 9);
+  messageDesc(file_solir_clef_v1_sandbox, 11);
 
 /**
  * @generated from message solir.clef.v1.AllowDomainRequest
@@ -320,7 +369,7 @@ export type AllowDomainRequest = Message<"solir.clef.v1.AllowDomainRequest"> & {
  * Use `create(AllowDomainRequestSchema)` to create a new message.
  */
 export const AllowDomainRequestSchema: GenMessage<AllowDomainRequest> = /*@__PURE__*/
-  messageDesc(file_solir_clef_v1_sandbox, 10);
+  messageDesc(file_solir_clef_v1_sandbox, 12);
 
 /**
  * @generated from message solir.clef.v1.RemoveDomainRequest
@@ -342,7 +391,7 @@ export type RemoveDomainRequest = Message<"solir.clef.v1.RemoveDomainRequest"> &
  * Use `create(RemoveDomainRequestSchema)` to create a new message.
  */
 export const RemoveDomainRequestSchema: GenMessage<RemoveDomainRequest> = /*@__PURE__*/
-  messageDesc(file_solir_clef_v1_sandbox, 11);
+  messageDesc(file_solir_clef_v1_sandbox, 13);
 
 /**
  * @generated from message solir.clef.v1.ImportAuthRequest
@@ -364,7 +413,7 @@ export type ImportAuthRequest = Message<"solir.clef.v1.ImportAuthRequest"> & {
  * Use `create(ImportAuthRequestSchema)` to create a new message.
  */
 export const ImportAuthRequestSchema: GenMessage<ImportAuthRequest> = /*@__PURE__*/
-  messageDesc(file_solir_clef_v1_sandbox, 12);
+  messageDesc(file_solir_clef_v1_sandbox, 14);
 
 /**
  * @generated from message solir.clef.v1.ImportAuthResponse
@@ -396,7 +445,7 @@ export type ImportAuthResponse = Message<"solir.clef.v1.ImportAuthResponse"> & {
  * Use `create(ImportAuthResponseSchema)` to create a new message.
  */
 export const ImportAuthResponseSchema: GenMessage<ImportAuthResponse> = /*@__PURE__*/
-  messageDesc(file_solir_clef_v1_sandbox, 13);
+  messageDesc(file_solir_clef_v1_sandbox, 15);
 
 /**
  * @generated from enum solir.clef.v1.SandboxDriverKind

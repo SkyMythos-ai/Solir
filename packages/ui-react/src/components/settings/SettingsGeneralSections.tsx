@@ -6,6 +6,7 @@ import { useI18n, type MessageKey } from "../../i18n";
 import { useDispatch, useSlice } from "../../primitives/StaveContext";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/primitives";
+import { ComputerUseSettingsCard } from "./ComputerUseSettingsCard";
 
 const THEME_BUTTONS: ReadonlyArray<{ readonly id: ThemePreference; readonly key: MessageKey }> = [
   { id: "system", key: "theme.system" },
@@ -100,6 +101,7 @@ export function IsolationSettingsSection() {
           {t("maas.isolationHomesNote")}
         </p>
       </div>
+      <ComputerUseSettingsCard />
     </div>
   );
 }

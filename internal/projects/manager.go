@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/SkyMythos-ai/skybot/internal/computeruse"
 	"github.com/SkyMythos-ai/skybot/internal/localbrowser"
 	"github.com/SkyMythos-ai/skybot/internal/piruntime"
 )
@@ -59,6 +61,7 @@ type Manager struct {
 	defaultCoordinatorProvider func() string
 	projectDirProvider         func(string) string
 	browserMgr                 *localbrowser.Manager
+	computerUseMgr             *computeruse.Manager
 
 	mu       sync.Mutex
 	projects map[string]*projectRuntime
@@ -91,6 +94,13 @@ func (m *Manager) SetProjectDirProvider(fn func(string) string) {
 func (m *Manager) SetBrowserManager(b *localbrowser.Manager) {
 	m.mu.Lock()
 	m.browserMgr = b
+	m.mu.Unlock()
+}
+
+// SetComputerUseManager attaches the host-backed embedded cua-driver manager to Coordinator tools.
+func (m *Manager) SetComputerUseManager(cm *computeruse.Manager) {
+	m.mu.Lock()
+	m.computerUseMgr = cm
 	m.mu.Unlock()
 }
 
@@ -619,6 +629,8 @@ func (m *Manager) executeLocalCLITurnLoop(
 	defer turnCancel()
 	adapter := NewLocalCLICoordinatorAdapter(cliID)
 	effectivePrompt := m.enrichPrompt(rt.id, in.message, in.attachments, in.mountedSkills)
+	cuaMCP, cuaEnv := m.activeComputerUseCoordinatorConfig()
+	mergedEnv := mergeEnvMaps(extraEnv, cuaEnv)
 
 	runErr := adapter.RunTurn(turnCtx, CoordinatorTurnRequest{
 		ProjectID:       rt.id,
@@ -633,7 +645,8 @@ func (m *Manager) executeLocalCLITurnLoop(
 		ResumeSessionID: resumeID,
 		BridgeURL:       bridge.URL,
 		BridgeToken:     bridge.Token,
-		Env:             extraEnv,
+		ComputerUseMCP:  cuaMCP,
+		Env:             mergedEnv,
 	}, m.buildLocalCLICallbacks(rt, cliID, assistantMsgID))
 
 	nextInput := m.finishLocalCLITurn(rt, assistantMsgID, runErr)
@@ -1507,6 +1520,8 @@ func (m *Manager) executeBridgeTool(ctx context.Context, rt *projectRuntime, nam
 		return m.bridgeToolArtifactWrite(rt, raw)
 	case "browser":
 		return m.bridgeToolBrowser(ctx, rt, raw)
+	case "computer_use":
+		return m.bridgeToolComputerUse(ctx, raw)
 	default:
 		return piruntime.ToolResult{}, fmt.Errorf("unknown bridge tool %q", name)
 	}
@@ -1695,6 +1710,81 @@ func (m *Manager) bridgeToolBrowser(ctx context.Context, rt *projectRuntime, raw
 			"title":    res.Title,
 			"targetId": res.TargetID,
 		},
+	}, nil
+}
+
+func (m *Manager) activeComputerUseCoordinatorConfig() (map[string]any, map[string]string) {
+	m.mu.Lock()
+	cm := m.computerUseMgr
+	m.mu.Unlock()
+	if cm == nil {
+		return nil, nil
+	}
+	cfg, ok := cm.MCPServerConfig()
+	if !ok {
+		return nil, nil
+	}
+	ep, _ := cm.ActiveEndpoint()
+	env := map[string]string{
+		"CUA_DRIVER_EMBEDDED":        "1",
+		"CUA_DRIVER_PERMISSION_MODE": "standard",
+	}
+	if ep.HostBundleID != "" {
+		env["CUA_DRIVER_HOST_BUNDLE_ID"] = ep.HostBundleID
+	}
+	return cfg, env
+}
+
+func mergeEnvMaps(base, overlay map[string]string) map[string]string {
+	if len(overlay) == 0 {
+		return base
+	}
+	out := make(map[string]string, len(base)+len(overlay))
+	maps.Copy(out, base)
+	maps.Copy(out, overlay)
+	return out
+}
+
+func (m *Manager) bridgeToolComputerUse(ctx context.Context, raw json.RawMessage) (piruntime.ToolResult, error) {
+	m.mu.Lock()
+	cm := m.computerUseMgr
+	m.mu.Unlock()
+	if cm == nil {
+		return piruntime.ToolResult{}, errors.New("computer-use is disabled; enable it in Settings -> Agent Isolation")
+	}
+	if _, ok := cm.ActiveEndpoint(); !ok {
+		return piruntime.ToolResult{}, errors.New("computer-use is disabled; enable it in Settings -> Agent Isolation")
+	}
+	var in struct {
+		Tool      string         `json:"tool"`
+		Arguments map[string]any `json:"arguments"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return piruntime.ToolResult{}, err
+	}
+	toolName := strings.TrimSpace(in.Tool)
+	if toolName == "" {
+		return piruntime.ToolResult{}, errors.New("computer_use tool is required")
+	}
+	if toolName == "list_tools" {
+		listed, err := cm.ListTools(ctx)
+		if err != nil {
+			return piruntime.ToolResult{}, err
+		}
+		return piruntime.TextToolResult(string(listed), map[string]any{"tool": "list_tools"}), nil
+	}
+	res, err := cm.CallTool(ctx, toolName, in.Arguments)
+	if err != nil {
+		return piruntime.ToolResult{}, err
+	}
+	encoded, _ := json.MarshalIndent(res, "", "  ")
+	blocks := []piruntime.ContentBlock{{Type: "text", Text: string(encoded)}}
+	for _, img := range res.Images {
+		blocks = append(blocks, piruntime.ImageContentBlock(img.Data, img.MIMEType))
+	}
+	return piruntime.ToolResult{
+		Content: blocks,
+		Details: map[string]any{"tool": res.Tool, "isError": res.IsError},
 	}, nil
 }
 
@@ -2302,7 +2392,7 @@ func defaultEmployeeForCLI(cli string) string {
 func coordinatorToolDefs() []piruntime.ToolDef {
 	defs := projectThreadToolDefs()
 	defs = append(defs, projectWorkspaceToolDefs()...)
-	defs = append(defs, browserToolDef())
+	defs = append(defs, browserToolDef(), computerUseToolDef())
 	return defs
 }
 
@@ -2424,6 +2514,22 @@ func browserToolDef() piruntime.ToolDef {
 				"screenshot": map[string]any{"type": "boolean", "description": "Include PNG screenshot in response"},
 			},
 			"required": []string{"action"},
+		},
+	}
+}
+
+func computerUseToolDef() piruntime.ToolDef {
+	return piruntime.ToolDef{
+		Name:        "computer_use",
+		Label:       "桌面操控 (Computer Use)",
+		Description: "Control native desktop apps via embedded cua-driver (requires Computer Use enabled in Settings -> Agent Isolation). Use tool=\"list_tools\" to inspect available cua-driver tools, or invoke tools like list_apps, list_windows, launch_app, get_window_state, run_steps, click, type_text, verify_state, get_guide, check_permissions.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"tool":      map[string]any{"type": "string", "description": "cua-driver tool name or \"list_tools\""},
+				"arguments": map[string]any{"type": "object", "description": "Arguments passed to the cua-driver MCP tool"},
+			},
+			"required": []string{"tool"},
 		},
 	}
 }

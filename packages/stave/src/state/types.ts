@@ -17,7 +17,7 @@ import type {
   WorkspaceFileNode,
   WorkspaceProject,
 } from "@solir/protocol";
-import type { Capabilities, ThemePreference } from "@solir/native-spec";
+import type { Capabilities, ComputerUseHostStatus, ThemePreference } from "@solir/native-spec";
 import type { LocalePreference, SupportedLocale } from "@solir/i18n";
 
 export type PrimaryTab = "chat" | "automation" | "employees" | "market" | "settings";
@@ -66,6 +66,8 @@ export interface StaveState {
   readonly isStreaming: boolean;
   readonly permissionMode: PermissionModeName;
   readonly sandbox: SandboxState | null;
+  readonly computerUseHost: ComputerUseHostStatus | null;
+  readonly computerUseBusy: boolean;
   readonly tools: readonly ToolEntrySummary[];
   readonly miseDetected: boolean;
   readonly toolInstallLogs: Readonly<Record<string, readonly string[]>>;

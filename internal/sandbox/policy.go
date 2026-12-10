@@ -51,14 +51,22 @@ type DiscoveryAccess struct {
 	GrantedAtUnix  int64 `json:"grantedAtUnix"`
 }
 
+// ComputerUsePolicy tracks explicit opt-in for embedded cua-driver desktop GUI control.
+type ComputerUsePolicy struct {
+	Enabled        bool   `json:"enabled"`
+	UpdatedAtUnix  int64  `json:"updatedAtUnix"`
+	PermissionMode string `json:"permissionMode"`
+}
+
 // PersistedPolicy stores durable sandbox preferences under `<SolirHome>/meta/sandbox.json`.
 type PersistedPolicy struct {
-	RootPath        string          `json:"rootPath"`
-	IsCustomRoot    bool            `json:"isCustomRoot"`
-	ActiveProfileID string          `json:"activeProfileId"`
-	PathGrants      []PathGrant     `json:"pathGrants"`
-	DomainRules     []DomainRule    `json:"domainRules"`
-	Discovery       DiscoveryAccess `json:"discovery"`
+	RootPath        string            `json:"rootPath"`
+	IsCustomRoot    bool              `json:"isCustomRoot"`
+	ActiveProfileID string            `json:"activeProfileId"`
+	PathGrants      []PathGrant       `json:"pathGrants"`
+	DomainRules     []DomainRule      `json:"domainRules"`
+	Discovery       DiscoveryAccess   `json:"discovery"`
+	ComputerUse     ComputerUsePolicy `json:"computerUse"`
 }
 
 // DefaultAllowedDomains lists baseline LLM API & package registry hosts allowed through NetworkProxy.
@@ -113,11 +121,15 @@ func OpenPolicyStore(solirHome, userHome string) (*PolicyStore, error) {
 		state: PersistedPolicy{
 			RootPath:        DefaultSandboxRoot(userHome),
 			ActiveProfileID: "default",
+			ComputerUse:     ComputerUsePolicy{PermissionMode: "standard"},
 		},
 	}
 	if raw, err := os.ReadFile(s.metaPath); err == nil {
 		var loaded PersistedPolicy
 		if json.Unmarshal(raw, &loaded) == nil && strings.TrimSpace(loaded.RootPath) != "" {
+			if strings.TrimSpace(loaded.ComputerUse.PermissionMode) == "" {
+				loaded.ComputerUse.PermissionMode = "standard"
+			}
 			s.state = loaded
 		}
 	}
@@ -179,6 +191,25 @@ func (s *PolicyStore) SetDiscovery(allowPath, allowAuth bool) (PersistedPolicy, 
 	}
 	if !allowPath && !allowAuth {
 		s.state.Discovery.GrantedAtUnix = 0
+	}
+	if err := s.saveLocked(); err != nil {
+		return PersistedPolicy{}, err
+	}
+	return s.cloneStateLocked(), nil
+}
+
+// SetComputerUse updates explicit opt-in embedded cua-driver computer-use access.
+func (s *PolicyStore) SetComputerUse(enabled bool) (PersistedPolicy, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	updatedAt := int64(0)
+	if enabled {
+		updatedAt = time.Now().UTC().Unix()
+	}
+	s.state.ComputerUse = ComputerUsePolicy{
+		Enabled:        enabled,
+		UpdatedAtUnix:  updatedAt,
+		PermissionMode: "standard",
 	}
 	if err := s.saveLocked(); err != nil {
 		return PersistedPolicy{}, err

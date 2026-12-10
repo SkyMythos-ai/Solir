@@ -245,6 +245,11 @@ export function mapSandboxSettings(pb: SandboxSettings): SandboxState {
       allowAuthCheck: Boolean(pb.discovery?.allowAuthCheck),
       grantedAtUnix: Number(pb.discovery?.grantedAtUnix ?? 0n),
     },
+    computerUse: {
+      enabled: Boolean(pb.computerUse?.enabled),
+      updatedAtUnix: Number(pb.computerUse?.updatedAtUnix ?? 0n),
+      permissionMode: "standard",
+    },
   };
 }
 

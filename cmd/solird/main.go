@@ -18,6 +18,7 @@ import (
 
 	"github.com/SkyMythos-ai/skybot/internal/auth"
 	"github.com/SkyMythos-ai/skybot/internal/clef"
+	"github.com/SkyMythos-ai/skybot/internal/computeruse"
 	"github.com/SkyMythos-ai/skybot/internal/daemon"
 	"github.com/SkyMythos-ai/skybot/internal/store"
 	"github.com/SkyMythos-ai/skybot/internal/supervisor"
@@ -25,17 +26,26 @@ import (
 
 const daemonVersion = "v2.0.0-clef"
 
+type computerUseControlPayload struct {
+	Active       bool   `json:"active"`
+	SocketPath   string `json:"socketPath"`
+	BinaryPath   string `json:"binaryPath"`
+	HostBundleID string `json:"hostBundleId"`
+}
+
 type stdinHandshake struct {
-	BootSecret   string            `json:"bootSecret"`
-	DevicePubKey string            `json:"devicePubKey"`
-	HostName     string            `json:"hostName"`
-	Secrets      map[string]string `json:"secrets,omitempty"`
+	BootSecret   string                     `json:"bootSecret"`
+	DevicePubKey string                     `json:"devicePubKey"`
+	HostName     string                     `json:"hostName"`
+	Secrets      map[string]string          `json:"secrets,omitempty"`
+	ComputerUse  *computerUseControlPayload `json:"computerUse,omitempty"`
 }
 
 type parentControlMessage struct {
-	Op     string            `json:"op"`
-	Set    map[string]string `json:"set,omitempty"`
-	Delete []string          `json:"delete,omitempty"`
+	Op          string                     `json:"op"`
+	Set         map[string]string          `json:"set,omitempty"`
+	Delete      []string                   `json:"delete,omitempty"`
+	ComputerUse *computerUseControlPayload `json:"computerUse,omitempty"`
 }
 
 type readyBanner struct {
@@ -118,6 +128,9 @@ func applyStdinHandshake(stdin io.Reader, rt *daemon.Runtime, cancel context.Can
 	if len(hs.Secrets) > 0 {
 		rt.Gateway().ApplyHostSecrets(hs.Secrets, nil)
 	}
+	if hs.ComputerUse != nil {
+		rt.Gateway().ApplyHostComputerUse(toComputerUseEndpoint(hs.ComputerUse))
+	}
 	return hs, nil
 }
 
@@ -145,13 +158,37 @@ func watchParentControlStream(reader *bufio.Reader, gw *clef.Gateway, cancel con
 		trimmed := strings.TrimSpace(string(line))
 		if trimmed != "" && gw != nil {
 			var msg parentControlMessage
-			if uErr := json.Unmarshal([]byte(trimmed), &msg); uErr == nil && msg.Op == "secrets.sync" {
-				gw.ApplyHostSecrets(msg.Set, msg.Delete)
+			if uErr := json.Unmarshal([]byte(trimmed), &msg); uErr == nil {
+				applyParentControlMessage(gw, msg)
 			}
 		}
 		if err != nil {
 			return
 		}
+	}
+}
+
+func applyParentControlMessage(gw *clef.Gateway, msg parentControlMessage) {
+	switch msg.Op {
+	case "secrets.sync":
+		gw.ApplyHostSecrets(msg.Set, msg.Delete)
+	case "computer_use.sync":
+		if msg.ComputerUse != nil {
+			gw.ApplyHostComputerUse(toComputerUseEndpoint(msg.ComputerUse))
+		}
+	}
+}
+
+func toComputerUseEndpoint(p *computerUseControlPayload) computeruse.Endpoint {
+	if p == nil {
+		return computeruse.Endpoint{}
+	}
+	return computeruse.Endpoint{
+		Active:         p.Active,
+		SocketPath:     p.SocketPath,
+		BinaryPath:     p.BinaryPath,
+		HostBundleID:   p.HostBundleID,
+		PermissionMode: "standard",
 	}
 }
 

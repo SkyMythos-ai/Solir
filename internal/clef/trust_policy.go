@@ -56,15 +56,16 @@ var opTrustTiers = map[clefpb.ClefOp]OpTrustTier{
 	clefpb.ClefOp_CLEF_OP_MAAS_SET_CLI_ROUTING:         TrustPairedDevice,
 
 	// Tier 2: Local Host Only (unix-socket / named-pipe only; blocks remote mobile Iroh P2P)
-	clefpb.ClefOp_CLEF_OP_SANDBOX_MOVE_ROOT:     TrustLocalHostOnly,
-	clefpb.ClefOp_CLEF_OP_SANDBOX_SET_DISCOVERY: TrustLocalHostOnly,
-	clefpb.ClefOp_CLEF_OP_SANDBOX_GRANT_PATH:    TrustLocalHostOnly,
-	clefpb.ClefOp_CLEF_OP_SANDBOX_REVOKE_PATH:   TrustLocalHostOnly,
-	clefpb.ClefOp_CLEF_OP_SANDBOX_IMPORT_AUTH:   TrustLocalHostOnly,
-	clefpb.ClefOp_CLEF_OP_TOOLS_SCAN:            TrustLocalHostOnly,
-	clefpb.ClefOp_CLEF_OP_TOOLS_SET_PATH:        TrustLocalHostOnly,
-	clefpb.ClefOp_CLEF_OP_TOOLS_INSTALL:         TrustLocalHostOnly,
-	clefpb.ClefOp_CLEF_OP_TOOLS_UPGRADE:         TrustLocalHostOnly,
+	clefpb.ClefOp_CLEF_OP_SANDBOX_MOVE_ROOT:        TrustLocalHostOnly,
+	clefpb.ClefOp_CLEF_OP_SANDBOX_SET_DISCOVERY:    TrustLocalHostOnly,
+	clefpb.ClefOp_CLEF_OP_SANDBOX_GRANT_PATH:       TrustLocalHostOnly,
+	clefpb.ClefOp_CLEF_OP_SANDBOX_REVOKE_PATH:      TrustLocalHostOnly,
+	clefpb.ClefOp_CLEF_OP_SANDBOX_IMPORT_AUTH:      TrustLocalHostOnly,
+	clefpb.ClefOp_CLEF_OP_SANDBOX_SET_COMPUTER_USE: TrustLocalHostOnly,
+	clefpb.ClefOp_CLEF_OP_TOOLS_SCAN:               TrustLocalHostOnly,
+	clefpb.ClefOp_CLEF_OP_TOOLS_SET_PATH:           TrustLocalHostOnly,
+	clefpb.ClefOp_CLEF_OP_TOOLS_INSTALL:            TrustLocalHostOnly,
+	clefpb.ClefOp_CLEF_OP_TOOLS_UPGRADE:            TrustLocalHostOnly,
 }
 
 // OpTrustTierFor returns the required trust tier for a ClefOp.
