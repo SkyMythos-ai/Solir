@@ -301,6 +301,7 @@ struct SolirWorkbenchQuickMenu: View {
         let isHovered = hoveredID == rowId
 
         return Button {
+            registry.dispatchIntent(["kind": "session.select", "sessionId": th.id])
             onSelectThread(th.id)
         } label: {
             HStack(spacing: 8) {

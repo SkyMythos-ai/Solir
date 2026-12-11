@@ -16,6 +16,7 @@ enum ClefOp {
   CLEF_OP_SESSION_FORK = 6;
   CLEF_OP_SESSION_SET_ARCHIVED = 7;
   CLEF_OP_SESSION_UPLOAD_ATTACHMENT = 8;
+  CLEF_OP_SESSION_MERGE = 9;
 
   // Reverse kernel -> client approval & grant RPC
   CLEF_OP_APPROVAL_REQUEST = 10;

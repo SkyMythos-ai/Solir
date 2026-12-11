@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"maps"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -12,11 +13,13 @@ import (
 
 // RuntimeModelCatalog describes built-in model and effort metadata for an agent CLI.
 type RuntimeModelCatalog struct {
-	DefaultModel      string
-	Models            []string
-	DefaultEffort     string
-	EffortLevels      []string
-	ModelEffortLevels map[string][]string
+	DefaultModel         string
+	Models               []string
+	DefaultEffort        string
+	EffortLevels         []string
+	ModelEffortLevels    map[string][]string
+	DefaultContextWindow int64
+	ModelContextWindows  map[string]int64
 }
 
 const (
@@ -47,6 +50,12 @@ var builtinModelCatalog = map[string]RuntimeModelCatalog{
 			"claude-sonnet-4-6": {"low", "medium", "high"},
 			"claude-haiku-4-5":  {"low", "medium"},
 		},
+		DefaultContextWindow: 200_000,
+		ModelContextWindows: map[string]int64{
+			"claude-opus-4-6":   200_000,
+			"claude-sonnet-4-6": 200_000,
+			"claude-haiku-4-5":  200_000,
+		},
 	},
 	"codex": {
 		DefaultModel:  "gpt-5.3-codex",
@@ -57,6 +66,12 @@ var builtinModelCatalog = map[string]RuntimeModelCatalog{
 			"gpt-5.3-codex": {"low", "medium", "high", "xhigh"},
 			"gpt-5.2-codex": {"low", "medium", "high", "xhigh"},
 			"o4-mini":       {"low", "medium", "high"},
+		},
+		DefaultContextWindow: 400_000,
+		ModelContextWindows: map[string]int64{
+			"gpt-5.3-codex": 400_000,
+			"gpt-5.2-codex": 400_000,
+			"o4-mini":       200_000,
 		},
 	},
 	"agy": {
@@ -83,6 +98,17 @@ var builtinModelCatalog = map[string]RuntimeModelCatalog{
 			"claude-opus-5-5":               {"low", "medium", "high"},
 			"claude-sonnet-5-5":             {"low", "medium", "high"},
 		},
+		DefaultContextWindow: 1_048_576,
+		ModelContextWindows: map[string]int64{
+			"gemini-4-neon":                 1_048_576,
+			"gemini-4-carbon":               1_048_576,
+			"gemini-4-hydrogen":             1_048_576,
+			"gemini-pro-orchestrator-neon":  1_048_576,
+			"gemini-pro-orchestrator":       1_048_576,
+			"gemini-pro-orchestrator-argon": 1_048_576,
+			"claude-opus-5-5":               200_000,
+			"claude-sonnet-5-5":             200_000,
+		},
 	},
 	"gemini": {
 		DefaultModel:  "gemini-2.5-pro",
@@ -93,12 +119,22 @@ var builtinModelCatalog = map[string]RuntimeModelCatalog{
 			"gemini-2.5-pro":   {"low", "medium", "high"},
 			"gemini-2.5-flash": {"low", "medium"},
 		},
+		DefaultContextWindow: 1_048_576,
+		ModelContextWindows: map[string]int64{
+			"gemini-2.5-pro":   1_048_576,
+			"gemini-2.5-flash": 1_048_576,
+		},
 	},
 	"qwen": {
-		DefaultModel:  "qwen3-coder-plus",
-		Models:        []string{"qwen3-coder-plus", "qwen3-coder-flash"},
-		DefaultEffort: "medium",
-		EffortLevels:  []string{"low", "medium", "high"},
+		DefaultModel:         "qwen3-coder-plus",
+		Models:               []string{"qwen3-coder-plus", "qwen3-coder-flash"},
+		DefaultEffort:        "medium",
+		EffortLevels:         []string{"low", "medium", "high"},
+		DefaultContextWindow: 262_144,
+		ModelContextWindows: map[string]int64{
+			"qwen3-coder-plus":  262_144,
+			"qwen3-coder-flash": 262_144,
+		},
 	},
 	"pi": {
 		DefaultModel:  "claude-sonnet-4-6",
@@ -108,6 +144,11 @@ var builtinModelCatalog = map[string]RuntimeModelCatalog{
 		ModelEffortLevels: map[string][]string{
 			"claude-sonnet-4-6": {"low", "medium", "high"},
 			"gpt-5.3-codex":     {"low", "medium", "high"},
+		},
+		DefaultContextWindow: 200_000,
+		ModelContextWindows: map[string]int64{
+			"claude-sonnet-4-6": 200_000,
+			"gpt-5.3-codex":     400_000,
 		},
 	},
 	"dsh": {
@@ -119,12 +160,23 @@ var builtinModelCatalog = map[string]RuntimeModelCatalog{
 			"deepseek-reasoner": {"medium", "high"},
 			"deepseek-chat":     {"low", "medium"},
 		},
+		DefaultContextWindow: 131_072,
+		ModelContextWindows: map[string]int64{
+			"deepseek-reasoner": 131_072,
+			"deepseek-chat":     131_072,
+		},
 	},
 	"opencode": {
-		DefaultModel:  "claude-sonnet-4-6",
-		Models:        []string{"claude-sonnet-4-6", "gpt-5.3-codex", "gemini-2.5-pro"},
-		DefaultEffort: "medium",
-		EffortLevels:  []string{"low", "medium", "high"},
+		DefaultModel:         "claude-sonnet-4-6",
+		Models:               []string{"claude-sonnet-4-6", "gpt-5.3-codex", "gemini-2.5-pro"},
+		DefaultEffort:        "medium",
+		EffortLevels:         []string{"low", "medium", "high"},
+		DefaultContextWindow: 200_000,
+		ModelContextWindows: map[string]int64{
+			"claude-sonnet-4-6": 200_000,
+			"gpt-5.3-codex":     400_000,
+			"gemini-2.5-pro":    1_048_576,
+		},
 	},
 	"grok": {
 		DefaultModel:  "grok-3",
@@ -135,13 +187,59 @@ var builtinModelCatalog = map[string]RuntimeModelCatalog{
 			"grok-3":      {"low", "medium", "high"},
 			"grok-3-mini": {"low", "medium"},
 		},
+		DefaultContextWindow: 131_072,
+		ModelContextWindows: map[string]int64{
+			"grok-3":      131_072,
+			"grok-3-mini": 131_072,
+		},
 	},
+}
+
+// InferContextWindow estimates the native context window (tokens) for cliID and modelID.
+func InferContextWindow(cliID, modelID string) int64 {
+	lower := strings.ToLower(strings.TrimSpace(modelID))
+	if strings.Contains(lower, "gemini") || strings.Contains(lower, "gemma") {
+		return 1_048_576
+	}
+	if strings.Contains(lower, "codex") || strings.Contains(lower, "gpt-5") {
+		return 400_000
+	}
+	if strings.Contains(lower, "claude") {
+		return 200_000
+	}
+	if strings.Contains(lower, "qwen") {
+		return 262_144
+	}
+	if strings.Contains(lower, "deepseek") || strings.Contains(lower, "grok") {
+		return 131_072
+	}
+	if cat, ok := builtinModelCatalog[strings.ToLower(strings.TrimSpace(cliID))]; ok && cat.DefaultContextWindow > 0 {
+		return cat.DefaultContextWindow
+	}
+	return 200_000
+}
+
+// ContextWindowForModel returns the context window size (tokens) for cliID and modelID.
+func ContextWindowForModel(cliID, modelID string) int64 {
+	cli := strings.ToLower(strings.TrimSpace(cliID))
+	mdl := strings.TrimSpace(modelID)
+	if cat, ok := builtinModelCatalog[cli]; ok {
+		if w := cat.ModelContextWindows[mdl]; w > 0 {
+			return w
+		}
+		if mdl == "" && cat.DefaultContextWindow > 0 {
+			return cat.DefaultContextWindow
+		}
+	}
+	return InferContextWindow(cli, mdl)
 }
 
 // CatalogForCLI returns built-in model/effort metadata for cliID.
 func CatalogForCLI(cliID string) RuntimeModelCatalog {
 	if cat, ok := builtinModelCatalog[cliID]; ok {
-		return cat
+		out := cat
+		out.ModelContextWindows = maps.Clone(cat.ModelContextWindows)
+		return out
 	}
 	return RuntimeModelCatalog{}
 }
@@ -199,13 +297,19 @@ func NormalizeAgyCatalog(rawModelIDs []string) RuntimeModelCatalog {
 	}
 
 	modelEffortLevels, globalEfforts := buildOrderedEffortMaps(models, effortsByModel)
+	ctxWindows := make(map[string]int64, len(models))
+	for _, m := range models {
+		ctxWindows[m] = InferContextWindow("agy", m)
+	}
 	defaultModel := models[0]
 	return RuntimeModelCatalog{
-		DefaultModel:      defaultModel,
-		Models:            models,
-		DefaultEffort:     pickPreferredEffort(modelEffortLevels[defaultModel]),
-		EffortLevels:      globalEfforts,
-		ModelEffortLevels: modelEffortLevels,
+		DefaultModel:         defaultModel,
+		Models:               models,
+		DefaultEffort:        pickPreferredEffort(modelEffortLevels[defaultModel]),
+		EffortLevels:         globalEfforts,
+		ModelEffortLevels:    modelEffortLevels,
+		DefaultContextWindow: ctxWindows[defaultModel],
+		ModelContextWindows:  ctxWindows,
 	}
 }
 

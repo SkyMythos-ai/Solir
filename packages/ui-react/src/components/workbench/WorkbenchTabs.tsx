@@ -1,6 +1,6 @@
 // Individual Workbench Tab Panels (Diff, Files, Approvals, P2P) — kept cohesive & low-complexity
 import { useTranslation } from "react-i18next";
-import { CheckCircle2, FileCode2, Folder, ShieldCheck } from "lucide-react";
+import { CheckCircle2, FileCode2, Folder, GitBranch, RefreshCw, ShieldCheck } from "lucide-react";
 import { useI18n } from "../../i18n";
 import { useDispatch, useSlice } from "../../primitives/StaveContext";
 import { Badge, type BadgeProps } from "../ui/badge";
@@ -27,26 +27,90 @@ function resolveApprovalBadgeLabel(
 }
 
 export function WorkbenchDiffTab() {
+  const dispatch = useDispatch();
+  const { t } = useI18n();
   const diffs = useSlice((s) => s.diffs);
+  const activeProjectId = useSlice((s) => s.activeProjectId);
+  const activeSessionId = useSlice((s) => s.activeSessionId);
+  const sessions = useSlice((s) => s.sessions);
+  const activeSession = sessions.find((s) => s.id === activeSessionId);
+  const isWorktree = activeSession?.worktreeMode === "worktree";
+
   return (
-    <ScrollArea className="h-full pr-1">
-      <div className="space-y-2.5 pb-4">
-        {diffs.map((d) => (
-          <div key={d.path} className="overflow-hidden rounded-xl border border-border bg-card">
-            <div className="flex items-center justify-between gap-2 border-b border-border bg-secondary/50 px-3 py-1.5 text-xs">
-              <span className="min-w-0 truncate font-mono text-foreground">{d.path}</span>
-              <span className="shrink-0 font-mono text-[11px]">
-                <span className="text-[var(--ok)]">+{d.added}</span>{" "}
-                <span className="text-destructive">-{d.deleted}</span>
+    <div className="flex h-full flex-col gap-2 overflow-hidden">
+      {activeProjectId ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-secondary/40 px-2.5 py-1.5 text-xs">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {isWorktree && activeSession?.branch ? (
+              <span className="inline-flex max-w-44 items-center gap-1 truncate rounded-md bg-background/80 px-1.5 py-0.5 font-mono text-[10.5px] text-foreground">
+                <GitBranch className="size-3 shrink-0 text-primary" />
+                <span className="truncate">{activeSession.branch}</span>
               </span>
-            </div>
-            <pre className="overflow-x-auto p-2.5 font-mono text-[11px] leading-relaxed text-muted-foreground">
-              {d.patch}
-            </pre>
+            ) : null}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-6 px-2 text-[11px]"
+              onClick={() => void dispatch({ kind: "workspace.refreshDiff" })}
+            >
+              <RefreshCw className="size-3" />
+              <span>{t("workbench.refreshDiff")}</span>
+            </Button>
           </div>
-        ))}
-      </div>
-    </ScrollArea>
+          {isWorktree && activeSession ? (
+            <div className="flex items-center gap-1">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-6 px-2 text-[11px]"
+                onClick={() =>
+                  void dispatch({
+                    kind: "session.merge",
+                    sessionId: activeSession.id,
+                    cleanupWorktree: false,
+                  })
+                }
+              >
+                {t("workbench.mergeToMain")}
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="h-6 px-2 text-[11px]"
+                onClick={() =>
+                  void dispatch({
+                    kind: "session.merge",
+                    sessionId: activeSession.id,
+                    cleanupWorktree: true,
+                  })
+                }
+              >
+                {t("workbench.mergeAndArchive")}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      <ScrollArea className="min-h-0 flex-1 pr-1">
+        <div className="space-y-2.5 pb-4">
+          {diffs.map((d) => (
+            <div key={d.path} className="overflow-hidden rounded-xl border border-border bg-card">
+              <div className="flex items-center justify-between gap-2 border-b border-border bg-secondary/50 px-3 py-1.5 text-xs">
+                <span className="min-w-0 truncate font-mono text-foreground">{d.path}</span>
+                <span className="shrink-0 font-mono text-[11px]">
+                  <span className="text-[var(--ok)]">+{d.added}</span>{" "}
+                  <span className="text-destructive">-{d.deleted}</span>
+                </span>
+              </div>
+              <pre className="overflow-x-auto p-2.5 font-mono text-[11px] leading-relaxed text-muted-foreground">
+                {d.patch}
+              </pre>
+            </div>
+          ))}
+        </div>
+      </ScrollArea>
+    </div>
   );
 }
 

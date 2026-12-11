@@ -31,6 +31,7 @@ type Project struct {
 	IsGitRepo       bool                   `protobuf:"varint,6,opt,name=is_git_repo,json=isGitRepo,proto3" json:"is_git_repo,omitempty"`
 	Archived        bool                   `protobuf:"varint,7,opt,name=archived,proto3" json:"archived,omitempty"`
 	Dirs            []string               `protobuf:"bytes,8,rep,name=dirs,proto3" json:"dirs,omitempty"`
+	MainSessionId   string                 `protobuf:"bytes,9,opt,name=main_session_id,json=mainSessionId,proto3" json:"main_session_id,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -119,6 +120,13 @@ func (x *Project) GetDirs() []string {
 		return x.Dirs
 	}
 	return nil
+}
+
+func (x *Project) GetMainSessionId() string {
+	if x != nil {
+		return x.MainSessionId
+	}
+	return ""
 }
 
 type CreateProjectRequest struct {
@@ -606,28 +614,30 @@ func (x *EffortList) GetLevels() []string {
 }
 
 type CliRuntimeInfo struct {
-	state             protoimpl.MessageState `protogen:"open.v1"`
-	Id                string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name              string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Cmd               string                 `protobuf:"bytes,3,opt,name=cmd,proto3" json:"cmd,omitempty"`
-	Path              string                 `protobuf:"bytes,4,opt,name=path,proto3" json:"path,omitempty"`
-	Ver               string                 `protobuf:"bytes,5,opt,name=ver,proto3" json:"ver,omitempty"`
-	Auth              string                 `protobuf:"bytes,6,opt,name=auth,proto3" json:"auth,omitempty"`
-	RoleHint          string                 `protobuf:"bytes,7,opt,name=role_hint,json=roleHint,proto3" json:"role_hint,omitempty"`
-	DefaultModel      string                 `protobuf:"bytes,8,opt,name=default_model,json=defaultModel,proto3" json:"default_model,omitempty"`
-	Models            []string               `protobuf:"bytes,9,rep,name=models,proto3" json:"models,omitempty"`
-	DefaultEffort     string                 `protobuf:"bytes,10,opt,name=default_effort,json=defaultEffort,proto3" json:"default_effort,omitempty"`
-	EffortLevels      []string               `protobuf:"bytes,11,rep,name=effort_levels,json=effortLevels,proto3" json:"effort_levels,omitempty"`
-	ModelEffortLevels map[string]*EffortList `protobuf:"bytes,12,rep,name=model_effort_levels,json=modelEffortLevels,proto3" json:"model_effort_levels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	Mode              string                 `protobuf:"bytes,13,opt,name=mode,proto3" json:"mode,omitempty"`
-	ProviderId        string                 `protobuf:"bytes,14,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
-	ProviderName      string                 `protobuf:"bytes,15,opt,name=provider_name,json=providerName,proto3" json:"provider_name,omitempty"`
-	SupportsMaas      bool                   `protobuf:"varint,16,opt,name=supports_maas,json=supportsMaas,proto3" json:"supports_maas,omitempty"`
-	Enabled           bool                   `protobuf:"varint,17,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	Ping              string                 `protobuf:"bytes,18,opt,name=ping,proto3" json:"ping,omitempty"`
-	Found             bool                   `protobuf:"varint,19,opt,name=found,proto3" json:"found,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	Id                   string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name                 string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Cmd                  string                 `protobuf:"bytes,3,opt,name=cmd,proto3" json:"cmd,omitempty"`
+	Path                 string                 `protobuf:"bytes,4,opt,name=path,proto3" json:"path,omitempty"`
+	Ver                  string                 `protobuf:"bytes,5,opt,name=ver,proto3" json:"ver,omitempty"`
+	Auth                 string                 `protobuf:"bytes,6,opt,name=auth,proto3" json:"auth,omitempty"`
+	RoleHint             string                 `protobuf:"bytes,7,opt,name=role_hint,json=roleHint,proto3" json:"role_hint,omitempty"`
+	DefaultModel         string                 `protobuf:"bytes,8,opt,name=default_model,json=defaultModel,proto3" json:"default_model,omitempty"`
+	Models               []string               `protobuf:"bytes,9,rep,name=models,proto3" json:"models,omitempty"`
+	DefaultEffort        string                 `protobuf:"bytes,10,opt,name=default_effort,json=defaultEffort,proto3" json:"default_effort,omitempty"`
+	EffortLevels         []string               `protobuf:"bytes,11,rep,name=effort_levels,json=effortLevels,proto3" json:"effort_levels,omitempty"`
+	ModelEffortLevels    map[string]*EffortList `protobuf:"bytes,12,rep,name=model_effort_levels,json=modelEffortLevels,proto3" json:"model_effort_levels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Mode                 string                 `protobuf:"bytes,13,opt,name=mode,proto3" json:"mode,omitempty"`
+	ProviderId           string                 `protobuf:"bytes,14,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
+	ProviderName         string                 `protobuf:"bytes,15,opt,name=provider_name,json=providerName,proto3" json:"provider_name,omitempty"`
+	SupportsMaas         bool                   `protobuf:"varint,16,opt,name=supports_maas,json=supportsMaas,proto3" json:"supports_maas,omitempty"`
+	Enabled              bool                   `protobuf:"varint,17,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	Ping                 string                 `protobuf:"bytes,18,opt,name=ping,proto3" json:"ping,omitempty"`
+	Found                bool                   `protobuf:"varint,19,opt,name=found,proto3" json:"found,omitempty"`
+	DefaultContextWindow int64                  `protobuf:"varint,20,opt,name=default_context_window,json=defaultContextWindow,proto3" json:"default_context_window,omitempty"`
+	ModelContextWindows  map[string]int64       `protobuf:"bytes,21,rep,name=model_context_windows,json=modelContextWindows,proto3" json:"model_context_windows,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *CliRuntimeInfo) Reset() {
@@ -791,6 +801,20 @@ func (x *CliRuntimeInfo) GetFound() bool {
 		return x.Found
 	}
 	return false
+}
+
+func (x *CliRuntimeInfo) GetDefaultContextWindow() int64 {
+	if x != nil {
+		return x.DefaultContextWindow
+	}
+	return 0
+}
+
+func (x *CliRuntimeInfo) GetModelContextWindows() map[string]int64 {
+	if x != nil {
+		return x.ModelContextWindows
+	}
+	return nil
 }
 
 type SkillInfo struct {
@@ -3341,7 +3365,7 @@ var File_solir_clef_v1_workspace_proto protoreflect.FileDescriptor
 
 const file_solir_clef_v1_workspace_proto_rawDesc = "" +
 	"\n" +
-	"\x1dsolir/clef/v1/workspace.proto\x12\rsolir.clef.v1\x1a\x1dsolir/clef/v1/approvals.proto\x1a\x1bsolir/clef/v1/sandbox.proto\x1a\x1csolir/clef/v1/sessions.proto\x1a\x19solir/clef/v1/tools.proto\"\xd2\x01\n" +
+	"\x1dsolir/clef/v1/workspace.proto\x12\rsolir.clef.v1\x1a\x1dsolir/clef/v1/approvals.proto\x1a\x1bsolir/clef/v1/sandbox.proto\x1a\x1csolir/clef/v1/sessions.proto\x1a\x19solir/clef/v1/tools.proto\"\xfa\x01\n" +
 	"\aProject\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
@@ -3350,7 +3374,8 @@ const file_solir_clef_v1_workspace_proto_rawDesc = "" +
 	"\x10coordinator_tool\x18\x05 \x01(\tR\x0fcoordinatorTool\x12\x1e\n" +
 	"\vis_git_repo\x18\x06 \x01(\bR\tisGitRepo\x12\x1a\n" +
 	"\barchived\x18\a \x01(\bR\barchived\x12\x12\n" +
-	"\x04dirs\x18\b \x03(\tR\x04dirs\"{\n" +
+	"\x04dirs\x18\b \x03(\tR\x04dirs\x12&\n" +
+	"\x0fmain_session_id\x18\t \x01(\tR\rmainSessionId\"{\n" +
 	"\x14CreateProjectRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03dir\x18\x02 \x01(\tR\x03dir\x12)\n" +
@@ -3393,7 +3418,7 @@ const file_solir_clef_v1_workspace_proto_rawDesc = "" +
 	"\athreads\x18\x02 \x03(\v2\x1c.solir.clef.v1.SessionThreadR\athreads\"$\n" +
 	"\n" +
 	"EffortList\x12\x16\n" +
-	"\x06levels\x18\x01 \x03(\tR\x06levels\"\xb0\x05\n" +
+	"\x06levels\x18\x01 \x03(\tR\x06levels\"\x9a\a\n" +
 	"\x0eCliRuntimeInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
@@ -3415,10 +3440,15 @@ const file_solir_clef_v1_workspace_proto_rawDesc = "" +
 	"\rsupports_maas\x18\x10 \x01(\bR\fsupportsMaas\x12\x18\n" +
 	"\aenabled\x18\x11 \x01(\bR\aenabled\x12\x12\n" +
 	"\x04ping\x18\x12 \x01(\tR\x04ping\x12\x14\n" +
-	"\x05found\x18\x13 \x01(\bR\x05found\x1a_\n" +
+	"\x05found\x18\x13 \x01(\bR\x05found\x124\n" +
+	"\x16default_context_window\x18\x14 \x01(\x03R\x14defaultContextWindow\x12j\n" +
+	"\x15model_context_windows\x18\x15 \x03(\v26.solir.clef.v1.CliRuntimeInfo.ModelContextWindowsEntryR\x13modelContextWindows\x1a_\n" +
 	"\x16ModelEffortLevelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12/\n" +
-	"\x05value\x18\x02 \x01(\v2\x19.solir.clef.v1.EffortListR\x05value:\x028\x01\"\xba\x02\n" +
+	"\x05value\x18\x02 \x01(\v2\x19.solir.clef.v1.EffortListR\x05value:\x028\x01\x1aF\n" +
+	"\x18ModelContextWindowsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\"\xba\x02\n" +
 	"\tSkillInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
@@ -3657,7 +3687,7 @@ func file_solir_clef_v1_workspace_proto_rawDescGZIP() []byte {
 	return file_solir_clef_v1_workspace_proto_rawDescData
 }
 
-var file_solir_clef_v1_workspace_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
+var file_solir_clef_v1_workspace_proto_msgTypes = make([]protoimpl.MessageInfo, 54)
 var file_solir_clef_v1_workspace_proto_goTypes = []any{
 	(*Project)(nil),                       // 0: solir.clef.v1.Project
 	(*CreateProjectRequest)(nil),          // 1: solir.clef.v1.CreateProjectRequest
@@ -3707,56 +3737,58 @@ var file_solir_clef_v1_workspace_proto_goTypes = []any{
 	(*BootstrapRequest)(nil),              // 45: solir.clef.v1.BootstrapRequest
 	(*BootstrapResponse)(nil),             // 46: solir.clef.v1.BootstrapResponse
 	nil,                                   // 47: solir.clef.v1.CliRuntimeInfo.ModelEffortLevelsEntry
-	nil,                                   // 48: solir.clef.v1.MaasProvider.CliAssignmentsEntry
-	nil,                                   // 49: solir.clef.v1.MaasProvider.ModelProtocolsEntry
-	nil,                                   // 50: solir.clef.v1.MaasState.CliRoutingEntry
-	nil,                                   // 51: solir.clef.v1.UpdateMaasAssignmentsRequest.CliAssignmentsEntry
-	nil,                                   // 52: solir.clef.v1.UpdateMaasAssignmentsRequest.ModelProtocolsEntry
-	(PermissionMode)(0),                   // 53: solir.clef.v1.PermissionMode
-	(*SandboxSettings)(nil),               // 54: solir.clef.v1.SandboxSettings
-	(*Session)(nil),                       // 55: solir.clef.v1.Session
-	(*ToolEntry)(nil),                     // 56: solir.clef.v1.ToolEntry
-	(*ApprovalRecord)(nil),                // 57: solir.clef.v1.ApprovalRecord
-	(*StreamBlock)(nil),                   // 58: solir.clef.v1.StreamBlock
+	nil,                                   // 48: solir.clef.v1.CliRuntimeInfo.ModelContextWindowsEntry
+	nil,                                   // 49: solir.clef.v1.MaasProvider.CliAssignmentsEntry
+	nil,                                   // 50: solir.clef.v1.MaasProvider.ModelProtocolsEntry
+	nil,                                   // 51: solir.clef.v1.MaasState.CliRoutingEntry
+	nil,                                   // 52: solir.clef.v1.UpdateMaasAssignmentsRequest.CliAssignmentsEntry
+	nil,                                   // 53: solir.clef.v1.UpdateMaasAssignmentsRequest.ModelProtocolsEntry
+	(PermissionMode)(0),                   // 54: solir.clef.v1.PermissionMode
+	(*SandboxSettings)(nil),               // 55: solir.clef.v1.SandboxSettings
+	(*Session)(nil),                       // 56: solir.clef.v1.Session
+	(*ToolEntry)(nil),                     // 57: solir.clef.v1.ToolEntry
+	(*ApprovalRecord)(nil),                // 58: solir.clef.v1.ApprovalRecord
+	(*StreamBlock)(nil),                   // 59: solir.clef.v1.StreamBlock
 }
 var file_solir_clef_v1_workspace_proto_depIdxs = []int32{
 	4,  // 0: solir.clef.v1.ListThreadsResponse.threads:type_name -> solir.clef.v1.SessionThread
 	47, // 1: solir.clef.v1.CliRuntimeInfo.model_effort_levels:type_name -> solir.clef.v1.CliRuntimeInfo.ModelEffortLevelsEntry
-	11, // 2: solir.clef.v1.MaasProvider.models:type_name -> solir.clef.v1.MaasModel
-	48, // 3: solir.clef.v1.MaasProvider.cli_assignments:type_name -> solir.clef.v1.MaasProvider.CliAssignmentsEntry
-	49, // 4: solir.clef.v1.MaasProvider.model_protocols:type_name -> solir.clef.v1.MaasProvider.ModelProtocolsEntry
-	12, // 5: solir.clef.v1.MaasState.providers:type_name -> solir.clef.v1.MaasProvider
-	50, // 6: solir.clef.v1.MaasState.cli_routing:type_name -> solir.clef.v1.MaasState.CliRoutingEntry
-	51, // 7: solir.clef.v1.UpdateMaasAssignmentsRequest.cli_assignments:type_name -> solir.clef.v1.UpdateMaasAssignmentsRequest.CliAssignmentsEntry
-	52, // 8: solir.clef.v1.UpdateMaasAssignmentsRequest.model_protocols:type_name -> solir.clef.v1.UpdateMaasAssignmentsRequest.ModelProtocolsEntry
-	21, // 9: solir.clef.v1.ProjectDiffResponse.files:type_name -> solir.clef.v1.DiffFile
-	24, // 10: solir.clef.v1.ListFilesResponse.files:type_name -> solir.clef.v1.FileNode
-	31, // 11: solir.clef.v1.ListProfilesResponse.profiles:type_name -> solir.clef.v1.AgentProfile
-	34, // 12: solir.clef.v1.ListAutomationsResponse.automations:type_name -> solir.clef.v1.Automation
-	53, // 13: solir.clef.v1.SetPermissionModeRequest.mode:type_name -> solir.clef.v1.PermissionMode
-	53, // 14: solir.clef.v1.BootstrapResponse.permission_mode:type_name -> solir.clef.v1.PermissionMode
-	42, // 15: solir.clef.v1.BootstrapResponse.locale:type_name -> solir.clef.v1.LocaleSettings
-	54, // 16: solir.clef.v1.BootstrapResponse.sandbox:type_name -> solir.clef.v1.SandboxSettings
-	44, // 17: solir.clef.v1.BootstrapResponse.p2p:type_name -> solir.clef.v1.P2PStatus
-	0,  // 18: solir.clef.v1.BootstrapResponse.projects:type_name -> solir.clef.v1.Project
-	55, // 19: solir.clef.v1.BootstrapResponse.sessions:type_name -> solir.clef.v1.Session
-	31, // 20: solir.clef.v1.BootstrapResponse.profiles:type_name -> solir.clef.v1.AgentProfile
-	56, // 21: solir.clef.v1.BootstrapResponse.tools:type_name -> solir.clef.v1.ToolEntry
-	57, // 22: solir.clef.v1.BootstrapResponse.approvals:type_name -> solir.clef.v1.ApprovalRecord
-	58, // 23: solir.clef.v1.BootstrapResponse.initial_blocks:type_name -> solir.clef.v1.StreamBlock
-	8,  // 24: solir.clef.v1.BootstrapResponse.clis:type_name -> solir.clef.v1.CliRuntimeInfo
-	9,  // 25: solir.clef.v1.BootstrapResponse.skills:type_name -> solir.clef.v1.SkillInfo
-	10, // 26: solir.clef.v1.BootstrapResponse.mcp_servers:type_name -> solir.clef.v1.McpServerInfo
-	14, // 27: solir.clef.v1.BootstrapResponse.maas:type_name -> solir.clef.v1.MaasState
-	7,  // 28: solir.clef.v1.CliRuntimeInfo.ModelEffortLevelsEntry.value:type_name -> solir.clef.v1.EffortList
-	7,  // 29: solir.clef.v1.MaasProvider.CliAssignmentsEntry.value:type_name -> solir.clef.v1.EffortList
-	13, // 30: solir.clef.v1.MaasState.CliRoutingEntry.value:type_name -> solir.clef.v1.MaasCliRouting
-	7,  // 31: solir.clef.v1.UpdateMaasAssignmentsRequest.CliAssignmentsEntry.value:type_name -> solir.clef.v1.EffortList
-	32, // [32:32] is the sub-list for method output_type
-	32, // [32:32] is the sub-list for method input_type
-	32, // [32:32] is the sub-list for extension type_name
-	32, // [32:32] is the sub-list for extension extendee
-	0,  // [0:32] is the sub-list for field type_name
+	48, // 2: solir.clef.v1.CliRuntimeInfo.model_context_windows:type_name -> solir.clef.v1.CliRuntimeInfo.ModelContextWindowsEntry
+	11, // 3: solir.clef.v1.MaasProvider.models:type_name -> solir.clef.v1.MaasModel
+	49, // 4: solir.clef.v1.MaasProvider.cli_assignments:type_name -> solir.clef.v1.MaasProvider.CliAssignmentsEntry
+	50, // 5: solir.clef.v1.MaasProvider.model_protocols:type_name -> solir.clef.v1.MaasProvider.ModelProtocolsEntry
+	12, // 6: solir.clef.v1.MaasState.providers:type_name -> solir.clef.v1.MaasProvider
+	51, // 7: solir.clef.v1.MaasState.cli_routing:type_name -> solir.clef.v1.MaasState.CliRoutingEntry
+	52, // 8: solir.clef.v1.UpdateMaasAssignmentsRequest.cli_assignments:type_name -> solir.clef.v1.UpdateMaasAssignmentsRequest.CliAssignmentsEntry
+	53, // 9: solir.clef.v1.UpdateMaasAssignmentsRequest.model_protocols:type_name -> solir.clef.v1.UpdateMaasAssignmentsRequest.ModelProtocolsEntry
+	21, // 10: solir.clef.v1.ProjectDiffResponse.files:type_name -> solir.clef.v1.DiffFile
+	24, // 11: solir.clef.v1.ListFilesResponse.files:type_name -> solir.clef.v1.FileNode
+	31, // 12: solir.clef.v1.ListProfilesResponse.profiles:type_name -> solir.clef.v1.AgentProfile
+	34, // 13: solir.clef.v1.ListAutomationsResponse.automations:type_name -> solir.clef.v1.Automation
+	54, // 14: solir.clef.v1.SetPermissionModeRequest.mode:type_name -> solir.clef.v1.PermissionMode
+	54, // 15: solir.clef.v1.BootstrapResponse.permission_mode:type_name -> solir.clef.v1.PermissionMode
+	42, // 16: solir.clef.v1.BootstrapResponse.locale:type_name -> solir.clef.v1.LocaleSettings
+	55, // 17: solir.clef.v1.BootstrapResponse.sandbox:type_name -> solir.clef.v1.SandboxSettings
+	44, // 18: solir.clef.v1.BootstrapResponse.p2p:type_name -> solir.clef.v1.P2PStatus
+	0,  // 19: solir.clef.v1.BootstrapResponse.projects:type_name -> solir.clef.v1.Project
+	56, // 20: solir.clef.v1.BootstrapResponse.sessions:type_name -> solir.clef.v1.Session
+	31, // 21: solir.clef.v1.BootstrapResponse.profiles:type_name -> solir.clef.v1.AgentProfile
+	57, // 22: solir.clef.v1.BootstrapResponse.tools:type_name -> solir.clef.v1.ToolEntry
+	58, // 23: solir.clef.v1.BootstrapResponse.approvals:type_name -> solir.clef.v1.ApprovalRecord
+	59, // 24: solir.clef.v1.BootstrapResponse.initial_blocks:type_name -> solir.clef.v1.StreamBlock
+	8,  // 25: solir.clef.v1.BootstrapResponse.clis:type_name -> solir.clef.v1.CliRuntimeInfo
+	9,  // 26: solir.clef.v1.BootstrapResponse.skills:type_name -> solir.clef.v1.SkillInfo
+	10, // 27: solir.clef.v1.BootstrapResponse.mcp_servers:type_name -> solir.clef.v1.McpServerInfo
+	14, // 28: solir.clef.v1.BootstrapResponse.maas:type_name -> solir.clef.v1.MaasState
+	7,  // 29: solir.clef.v1.CliRuntimeInfo.ModelEffortLevelsEntry.value:type_name -> solir.clef.v1.EffortList
+	7,  // 30: solir.clef.v1.MaasProvider.CliAssignmentsEntry.value:type_name -> solir.clef.v1.EffortList
+	13, // 31: solir.clef.v1.MaasState.CliRoutingEntry.value:type_name -> solir.clef.v1.MaasCliRouting
+	7,  // 32: solir.clef.v1.UpdateMaasAssignmentsRequest.CliAssignmentsEntry.value:type_name -> solir.clef.v1.EffortList
+	33, // [33:33] is the sub-list for method output_type
+	33, // [33:33] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_solir_clef_v1_workspace_proto_init() }
@@ -3774,7 +3806,7 @@ func file_solir_clef_v1_workspace_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_solir_clef_v1_workspace_proto_rawDesc), len(file_solir_clef_v1_workspace_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   53,
+			NumMessages:   54,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

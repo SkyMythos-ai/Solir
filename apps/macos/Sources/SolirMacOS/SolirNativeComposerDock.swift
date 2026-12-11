@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Native AppKit NSTextView with IME-safe Return handling (`hasMarkedText()` check),
 /// Return-to-send / Shift+Return-to-newline, placeholder rendering, and dynamic auto-sizing height.
@@ -9,6 +10,8 @@ struct SolirNativeComposerTextView: NSViewRepresentable {
     var placeholder: String
     var onSubmit: () -> Void
     var onSpecialKey: ((UInt16) -> Bool)? = nil
+    var onPasteFiles: (([URL]) -> Void)? = nil
+    var onPasteImageData: ((String, Data) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -25,6 +28,10 @@ struct SolirNativeComposerTextView: NSViewRepresentable {
         textView.delegate = context.coordinator
         textView.onSubmit = { context.coordinator.submit() }
         textView.onSpecialKey = { keyCode in context.coordinator.handleSpecialKey(keyCode) }
+        textView.onPasteFiles = { urls in context.coordinator.handlePasteFiles(urls) }
+        textView.onPasteImageData = { name, data in
+            context.coordinator.handlePasteImageData(filename: name, data: data)
+        }
         if textView.placeholderString != placeholder {
             textView.placeholderString = placeholder
             textView.needsDisplay = true
@@ -85,6 +92,14 @@ struct SolirNativeComposerTextView: NSViewRepresentable {
             parent.onSpecialKey?(keyCode) ?? false
         }
 
+        func handlePasteFiles(_ urls: [URL]) {
+            parent.onPasteFiles?(urls)
+        }
+
+        func handlePasteImageData(filename: String, data: Data) {
+            parent.onPasteImageData?(filename, data)
+        }
+
         func recalculateHeight(for textView: NSTextView) {
             guard let layoutManager = textView.layoutManager,
                   let container = textView.textContainer else { return }
@@ -103,7 +118,60 @@ struct SolirNativeComposerTextView: NSViewRepresentable {
 final class SolirSubmitTextView: NSTextView {
     var onSubmit: (() -> Void)?
     var onSpecialKey: ((UInt16) -> Bool)?
+    var onPasteFiles: (([URL]) -> Void)?
+    var onPasteImageData: ((String, Data) -> Void)?
     var placeholderString: String = ""
+
+    override func paste(_ sender: Any?) {
+        if handleClipboardAttachmentPaste() {
+            return
+        }
+        super.paste(sender)
+    }
+
+    override func pasteAsPlainText(_ sender: Any?) {
+        if handleClipboardAttachmentPaste() {
+            return
+        }
+        super.pasteAsPlainText(sender)
+    }
+
+    private func handleClipboardAttachmentPaste() -> Bool {
+        let pb = NSPasteboard.general
+        if let rawUrls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] {
+            let validFiles = rawUrls.filter { url in
+                var isDir: ObjCBool = false
+                return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && !isDir.boolValue
+            }
+            if !validFiles.isEmpty {
+                onPasteFiles?(validFiles)
+                return true
+            }
+        }
+        let plainText = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let allowsImageData = plainText.isEmpty || (!plainText.contains(" ") && !plainText.contains("\n"))
+        guard allowsImageData, let (filename, imageData) = extractClipboardImage(from: pb) else {
+            return false
+        }
+        onPasteImageData?(filename, imageData)
+        return true
+    }
+
+    private func extractClipboardImage(from pb: NSPasteboard) -> (String, Data)? {
+        let stamp = Int(Date().timeIntervalSince1970 * 1000)
+        if let png = pb.data(forType: .png), !png.isEmpty {
+            return ("pasted-image-\(stamp).png", png)
+        }
+        if let jpeg = pb.data(forType: NSPasteboard.PasteboardType("public.jpeg")), !jpeg.isEmpty {
+            return ("pasted-image-\(stamp).jpg", jpeg)
+        }
+        if let tiff = pb.data(forType: .tiff) ?? NSImage(pasteboard: pb)?.tiffRepresentation,
+           let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
+            return ("pasted-image-\(stamp).png", png)
+        }
+        return nil
+    }
 
     override func keyDown(with event: NSEvent) {
         if !hasMarkedText(), let onSpecialKey, onSpecialKey(event.keyCode) {
@@ -154,6 +222,8 @@ struct SolirNativeComposerDock: View {
     @State private var slashSelectedIndex = 0
     @State private var isUploadingAttachment = false
     @State private var uploadErrorMessage: String?
+    @State private var isDropTargeted = false
+    @State private var showContextUsagePopover = false
     @Environment(\.colorScheme) private var colorScheme
 
     private let fallbackCliOptions: [(id: String, short: String, label: String)] = [
@@ -388,14 +458,64 @@ struct SolirNativeComposerDock: View {
         panel.allowsMultipleSelection = true
         guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
         let urls = panel.urls
+        handleDroppedOrPastedURLs(urls)
+    }
+
+    private func handleDroppedOrPastedURLs(_ urls: [URL]) {
+        let validFiles = urls.filter { url in
+            var isDir: ObjCBool = false
+            return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && !isDir.boolValue
+        }
+        guard !validFiles.isEmpty else { return }
         uploadErrorMessage = nil
         isUploadingAttachment = true
         Task {
-            await uploadFiles(urls: urls)
+            await uploadFiles(urls: validFiles)
             await MainActor.run {
                 isUploadingAttachment = false
             }
         }
+    }
+
+    private func uploadImageData(filename: String, data: Data) {
+        uploadErrorMessage = nil
+        isUploadingAttachment = true
+        let encoded = data.base64EncodedString()
+        registry.dispatchIntent([
+            "kind": "composer.uploadAttachment",
+            "filename": filename,
+            "contentBase64": encoded,
+        ])
+        isUploadingAttachment = false
+    }
+
+    private func handleFileDrop(_ providers: [NSItemProvider]) -> Bool {
+        var accepted = false
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            accepted = true
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                let rawString: String?
+                if let url = item as? URL {
+                    rawString = url.absoluteString
+                } else if let data = item as? Data {
+                    rawString = String(data: data, encoding: .utf8)
+                } else {
+                    rawString = nil
+                }
+                guard let rawString, let url = URL(string: rawString), url.isFileURL else { return }
+                Task { @MainActor in
+                    handleDroppedOrPastedURLs([url])
+                }
+            }
+        }
+        return accepted
+    }
+
+    private func attachmentThumbnail(for path: String) -> NSImage? {
+        let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
+        let imageExts: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "heic"]
+        guard imageExts.contains(ext) else { return nil }
+        return NSImage(contentsOfFile: path)
     }
 
     private func uploadFiles(urls: [URL]) async {
@@ -463,8 +583,16 @@ struct SolirNativeComposerDock: View {
                                     }
                                 }
                                 ForEach(registry.projection.composerAttachments, id: \.self) { path in
-                                    mountedPill(icon: "paperclip", text: path) {
-                                        registry.dispatchIntent(["kind": "composer.removeAttachment", "path": path])
+                                    let filename = URL(fileURLWithPath: path).lastPathComponent
+                                    if let preview = attachmentThumbnail(for: path) {
+                                        imageAttachmentThumb(image: preview, filename: filename, path: path) {
+                                            registry.dispatchIntent(["kind": "composer.removeAttachment", "path": path])
+                                        }
+                                    } else {
+                                        mountedPill(icon: "paperclip", text: filename) {
+                                            registry.dispatchIntent(["kind": "composer.removeAttachment", "path": path])
+                                        }
+                                        .help(path)
                                     }
                                 }
                             }
@@ -500,7 +628,9 @@ struct SolirNativeComposerDock: View {
                         "向 Solir 下达工程任务，或输入 / 选择 Skill 与 MCP…"
                     ),
                     onSubmit: submitPrompt,
-                    onSpecialKey: handleSlashSpecialKey
+                    onSpecialKey: handleSlashSpecialKey,
+                    onPasteFiles: handleDroppedOrPastedURLs,
+                    onPasteImageData: uploadImageData
                 )
                 .frame(height: editorHeight)
                 .onChange(of: draft) { _, newDraft in
@@ -586,13 +716,7 @@ struct SolirNativeComposerDock: View {
 
                     Spacer(minLength: 8)
 
-                    HStack(spacing: 4) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 11))
-                        Text("Solir")
-                            .font(.system(size: 11.5, weight: .medium))
-                    }
-                    .foregroundStyle(.secondary)
+                    contextUsageBadgeButton
 
                     if registry.projection.isStreaming {
                         Button {
@@ -632,7 +756,16 @@ struct SolirNativeComposerDock: View {
             .frame(maxWidth: 700)
             .clipShape(outerShape)
             .glassEffect(.regular.interactive().tint(composerTint), in: outerShape)
+            .overlay(
+                outerShape.stroke(
+                    isDropTargeted ? sendActiveBg.opacity(0.85) : Color.clear,
+                    lineWidth: 2
+                )
+            )
             .shadow(color: .black.opacity(colorScheme == .dark ? 0.32 : 0.10), radius: 18, y: 6)
+            .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+                handleFileDrop(providers)
+            }
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.height
             } action: { nextHeight in
@@ -641,6 +774,240 @@ struct SolirNativeComposerDock: View {
         }
         .frame(maxWidth: 700)
         .animation(.easeOut(duration: 0.15), value: isSlashPickerVisible)
+    }
+
+    private func formatCompactTokens(_ count: Int) -> String {
+        if count >= 1_000_000 {
+            let val = Double(count) / 1_000_000.0
+            return abs(val.rounded() - val) < 0.05
+                ? "\(Int(val.rounded()))M"
+                : String(format: "%.1fM", val)
+        }
+        if count >= 1_000 {
+            let val = Double(count) / 1_000.0
+            return val >= 100 || abs(val.rounded() - val) < 0.05
+                ? "\(Int(val.rounded()))k"
+                : String(format: "%.1fk", val)
+        }
+        return "\(count)"
+    }
+
+    private var activeContextUsage: (
+        cli: String,
+        model: String,
+        input: Int,
+        cached: Int,
+        output: Int,
+        used: Int,
+        window: Int,
+        source: String,
+        fraction: Double,
+        percent: Int
+    ) {
+        let proj = registry.projection.contextUsage
+        let window = max(1, proj?.contextWindow ?? 200_000)
+        let used = max(0, proj?.usedTokens ?? 0)
+        let fraction = min(1.0, Double(used) / Double(window))
+        let pct = Int(round(fraction * 100.0))
+        return (
+            cli: proj?.cli ?? registry.projection.selectedCli,
+            model: (proj?.model.isEmpty == false ? proj?.model : activeModelDisplayLabel) ?? activeModelDisplayLabel,
+            input: max(0, proj?.inputTokens ?? 0),
+            cached: max(0, proj?.cachedTokens ?? 0),
+            output: max(0, proj?.outputTokens ?? 0),
+            used: used,
+            window: window,
+            source: proj?.source ?? "estimated",
+            fraction: fraction,
+            percent: pct
+        )
+    }
+
+    private func contextToneColor(fraction: Double) -> Color {
+        if fraction >= 0.90 { return .red }
+        if fraction >= 0.70 { return .orange }
+        return sendActiveBg
+    }
+
+    private var contextUsageBadgeButton: some View {
+        let info = activeContextUsage
+        let ringColor = contextToneColor(fraction: info.fraction)
+        return Button {
+            showContextUsagePopover.toggle()
+        } label: {
+            HStack(spacing: 5) {
+                ZStack {
+                    Circle()
+                        .stroke(Color.primary.opacity(0.14), lineWidth: 2)
+                    Circle()
+                        .trim(from: 0, to: CGFloat(max(0.02, info.fraction)))
+                        .stroke(ringColor, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                .frame(width: 13, height: 13)
+
+                Text("\(info.percent)%")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(info.fraction >= 0.70 ? ringColor : .secondary)
+            }
+            .padding(.horizontal, 7)
+            .frame(height: 26)
+            .background(Color.primary.opacity(0.05), in: Capsule())
+            .overlay(Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showContextUsagePopover, arrowEdge: .top) {
+            contextUsagePopover
+        }
+        .help(
+            registry.t(
+                "Context window: \(formatCompactTokens(info.used)) / \(formatCompactTokens(info.window)) (\(info.percent)%)",
+                "上下文窗口: \(formatCompactTokens(info.used)) / \(formatCompactTokens(info.window)) (\(info.percent)%)"
+            )
+        )
+    }
+
+    private var contextUsagePopover: some View {
+        let info = activeContextUsage
+        let barColor = contextToneColor(fraction: info.fraction)
+        let remaining = max(0, info.window - info.used)
+        let isReported = info.source == "reported"
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                Image(nsImage: BrandIconRenderer.cliIcon(
+                    for: info.cli,
+                    size: 14,
+                    isDark: isDarkNow
+                ))
+                .interpolation(.high)
+                .frame(width: 14, height: 14)
+
+                Text(registry.t("Context Window", "上下文窗口用量"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                Spacer()
+                Text(
+                    isReported
+                        ? registry.t("CLI Reported", "CLI 实报")
+                        : registry.t("Estimated", "本地估算")
+                )
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(isReported ? Color.green : Color.secondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(
+                    (isReported ? Color.green : Color.primary).opacity(0.10),
+                    in: Capsule()
+                )
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text(info.model)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer()
+                    Text("\(formatCompactTokens(info.used)) / \(formatCompactTokens(info.window)) · \(info.percent)%")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(barColor)
+                }
+
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.primary.opacity(0.08))
+                        Capsule()
+                            .fill(barColor)
+                            .frame(width: max(4, geo.size.width * CGFloat(info.fraction)))
+                    }
+                }
+                .frame(height: 6)
+            }
+
+            Divider()
+
+            VStack(spacing: 4) {
+                HStack {
+                    Text(registry.t("Input Tokens", "输入 Token"))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(formatCompactTokens(info.input))
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                }
+                if info.cached > 0 {
+                    HStack {
+                        Text(registry.t("Cached Tokens", "缓存命中"))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(formatCompactTokens(info.cached))
+                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    }
+                }
+                if info.output > 0 {
+                    HStack {
+                        Text(registry.t("Output Tokens", "输出 Token"))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(formatCompactTokens(info.output))
+                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    }
+                }
+                HStack {
+                    Text(registry.t("Remaining", "剩余空间"))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(formatCompactTokens(remaining))
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                }
+            }
+            .font(.system(size: 11.5))
+
+            if !isReported {
+                Text(
+                    registry.t(
+                        "Updates with exact CLI token telemetry after the next turn completes.",
+                        "完成下一轮对话后将自动刷新为该 CLI 返回的真实 Token 统计。"
+                    )
+                )
+                .font(.system(size: 10.5))
+                .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(14)
+        .frame(width: 280)
+    }
+
+    private func imageAttachmentThumb(
+        image: NSImage,
+        filename: String,
+        path: String,
+        onRemove: @escaping () -> Void
+    ) -> some View {
+        ZStack(alignment: .topTrailing) {
+            Image(nsImage: image)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(width: 44, height: 44)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(Color.primary.opacity(0.14), lineWidth: 1)
+                )
+
+            Button(action: onRemove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 15, height: 15)
+                    .background(Color.black.opacity(0.70), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .offset(x: 4, y: -4)
+        }
+        .padding(.top, 4)
+        .padding(.trailing, 4)
+        .help("\(filename)\n\(path)")
     }
 
     private func mountedPill(icon: String, text: String, onRemove: @escaping () -> Void) -> some View {
@@ -1118,6 +1485,7 @@ struct SolirNativeComposerDock: View {
         }
         .padding(14)
         .frame(width: 320)
+        .focusEffectDisabled()
     }
 
     private func modelRow(

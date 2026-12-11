@@ -1,7 +1,8 @@
-import { ArrowUp, Sparkles, Square } from "lucide-react";
+import { ArrowUp, Square } from "lucide-react";
 import { useI18n } from "../i18n";
 import { useDispatch } from "../primitives/StaveContext";
 import { AttachmentUploadButton, ComposerEngineControls } from "./ComposerControls";
+import { ContextUsageBadge } from "./ContextUsageBadge";
 import { cn } from "../lib/utils";
 
 function ComposerActionButton({
@@ -56,10 +57,7 @@ export function ComposerToolbar({
         <ComposerEngineControls />
       </div>
       <div className="flex items-center gap-2">
-        <span className="hidden items-center gap-1 text-[11px] text-muted-foreground sm:inline-flex">
-          <Sparkles className="size-3 text-primary" />
-          <span>Solir</span>
-        </span>
+        <ContextUsageBadge />
         <ComposerActionButton isStreaming={isStreaming} canSend={canSend} />
       </div>
     </div>

@@ -26,6 +26,7 @@ var opTrustTiers = map[clefpb.ClefOp]OpTrustTier{
 	clefpb.ClefOp_CLEF_OP_SESSION_FORK:                 TrustPairedDevice,
 	clefpb.ClefOp_CLEF_OP_SESSION_SET_ARCHIVED:         TrustPairedDevice,
 	clefpb.ClefOp_CLEF_OP_SESSION_UPLOAD_ATTACHMENT:    TrustPairedDevice,
+	clefpb.ClefOp_CLEF_OP_SESSION_MERGE:                TrustPairedDevice,
 	clefpb.ClefOp_CLEF_OP_SANDBOX_GET:                  TrustPairedDevice,
 	clefpb.ClefOp_CLEF_OP_TOOLS_LIST:                   TrustPairedDevice,
 	clefpb.ClefOp_CLEF_OP_PROJECT_DIFF:                 TrustPairedDevice,

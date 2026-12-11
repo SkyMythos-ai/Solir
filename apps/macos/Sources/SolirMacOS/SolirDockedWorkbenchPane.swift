@@ -969,10 +969,62 @@ struct SolirDockedWorkbenchPane: View {
         let items = filteredDiffs
         let totalAdded = items.reduce(0) { $0 + $1.added }
         let totalDeleted = items.reduce(0) { $0 + $1.deleted }
+        let activeSession = registry.projection.sessions.first { $0.id == registry.projection.activeSessionId }
+        let isWorktree = activeSession?.worktreeMode == "worktree"
 
         return VStack(spacing: 0) {
             VStack(spacing: 10) {
                 searchField(placeholder: registry.t("Filter changed files...", "筛选变更文件..."), text: $diffQuery)
+
+                if registry.projection.activeProjectId != nil {
+                    HStack(spacing: 6) {
+                        if isWorktree, let branch = activeSession?.branch, !branch.isEmpty {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.triangle.branch")
+                                    .font(.system(size: 10))
+                                Text(branch)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(subtleCardBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        Button {
+                            registry.dispatchIntent(["kind": "workspace.refreshDiff"])
+                        } label: {
+                            Label(registry.t("Refresh", "刷新"), systemImage: "arrow.clockwise")
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+
+                        Spacer(minLength: 4)
+
+                        if isWorktree, let sess = activeSession {
+                            Button(registry.t("Merge", "合并")) {
+                                registry.dispatchIntent([
+                                    "kind": "session.merge",
+                                    "sessionId": sess.id,
+                                    "cleanupWorktree": false,
+                                ])
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+
+                            Button(registry.t("Merge & Close", "合并并关闭")) {
+                                registry.dispatchIntent([
+                                    "kind": "session.merge",
+                                    "sessionId": sess.id,
+                                    "cleanupWorktree": true,
+                                ])
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.mini)
+                        }
+                    }
+                }
 
                 HStack(spacing: 8) {
                     Text(
@@ -1419,6 +1471,27 @@ struct SolirDockedWorkbenchPane: View {
                                 ? "\(th.diffFileCount) \(registry.t("files", "文件")) (+\(th.added) -\(th.deleted))"
                                 : registry.t("No diff", "无变更")
                         )
+
+                        HStack(spacing: 8) {
+                            Button(registry.t("Open Thread Chat", "打开线程对话")) {
+                                registry.dispatchIntent(["kind": "session.select", "sessionId": th.id])
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+
+                            if !th.branch.isEmpty && th.branch != "direct" {
+                                Button(registry.t("Merge to Main", "合并到主分支")) {
+                                    registry.dispatchIntent([
+                                        "kind": "session.merge",
+                                        "sessionId": th.id,
+                                        "cleanupWorktree": false,
+                                    ])
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                            }
+                        }
+                        .padding(.top, 4)
                     }
                     .padding(14)
                     .background(subtleCardBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))

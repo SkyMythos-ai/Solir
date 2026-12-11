@@ -32,6 +32,16 @@ export interface HostShellProjection {
   readonly cliLocked?: boolean;
   readonly selectedModel?: string;
   readonly selectedEffort?: string;
+  readonly contextUsage?: {
+    readonly cli: string;
+    readonly model: string;
+    readonly inputTokens: number;
+    readonly cachedTokens: number;
+    readonly outputTokens: number;
+    readonly usedTokens: number;
+    readonly contextWindow: number;
+    readonly source: "reported" | "estimated";
+  };
   readonly composerAttachments?: readonly string[];
   readonly composerMountedSkills?: readonly string[];
   readonly composerMountedMcps?: readonly string[];
@@ -50,6 +60,12 @@ export interface HostShellProjection {
     readonly title: string;
     readonly cli: string;
     readonly pendingApproval: boolean;
+    readonly projectId?: string;
+    readonly parentSessionId?: string;
+    readonly worktreePath?: string;
+    readonly branch?: string;
+    readonly worktreeMode?: string;
+    readonly running?: boolean;
   }>;
   readonly projects: ReadonlyArray<{
     readonly id: string;
@@ -57,6 +73,8 @@ export interface HostShellProjection {
     readonly dir: string;
     readonly dirs?: readonly string[];
     readonly branch: string;
+    readonly mainSessionId?: string;
+    readonly isGitRepo?: boolean;
   }>;
   readonly approvals: ReadonlyArray<{
     readonly id: string;

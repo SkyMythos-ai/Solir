@@ -51,12 +51,6 @@ const CORE_EXTERNAL_PARSERS: Readonly<
     kind: "session.select",
     sessionId: reqStr(o, "sessionId", "session.select"),
   }),
-  "session.create": (o) => ({
-    kind: "session.create",
-    title: optStr(o, "title", "session.create"),
-    cli: optStr(o, "cli", "session.create"),
-    projectId: optStr(o, "projectId", "session.create"),
-  }),
   "session.delete": (o) => ({
     kind: "session.delete",
     sessionId: reqStr(o, "sessionId", "session.delete"),

@@ -1,0 +1,361 @@
+package clef
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	clefpb "github.com/SkyMythos-ai/skybot/internal/clef/pb"
+)
+
+func newUnixCoordClient(sockPath string) *http.Client {
+	return &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "unix", sockPath)
+			},
+		},
+	}
+}
+
+func postCoordinatorTool(
+	t *testing.T,
+	client *http.Client,
+	sockPath, tok, projectID, sessionID, name string,
+	input any,
+) map[string]any {
+	t.Helper()
+	rawIn, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(coordinatorToolCallReq{
+		ID:    "call-" + name,
+		Name:  name,
+		Input: rawIn,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://unix/tool", strings.NewReader(string(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Solir-Project-Id", projectID)
+	req.Header.Set("X-Solir-Session-Id", sessionID)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("POST /tool %s: %v", name, err)
+	}
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			t.Logf("close body: %v", closeErr)
+		}
+	}()
+	rawResp, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /tool %s status %d: %s", name, resp.StatusCode, string(rawResp))
+	}
+	var toolRes struct {
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if err := json.Unmarshal(rawResp, &toolRes); err != nil {
+		t.Fatal(err)
+	}
+	if len(toolRes.Content) == 0 {
+		t.Fatalf("empty tool content for %s", name)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(toolRes.Content[0].Text), &out); err != nil {
+		return map[string]any{"raw": toolRes.Content[0].Text}
+	}
+	return out
+}
+
+func TestGatewayCoordinatorUDSBridgeAndParallelThreads(t *testing.T) {
+	tmp := t.TempDir()
+	solirHome := filepath.Join(tmp, "solir")
+	userHome := filepath.Join(tmp, "user")
+	repoDir := filepath.Join(userHome, "repo")
+	initGatewayGitRepo(t, repoDir)
+
+	gw := openTestProjectGateway(t, solirHome, userHome)
+	t.Cleanup(func() {
+		if closeErr := gw.Close(); closeErr != nil {
+			t.Logf("gw close: %v", closeErr)
+		}
+	})
+
+	serverPipe, clientPipe := net.Pipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	serveDone := make(chan struct{})
+	go func() {
+		defer close(serveDone)
+		_ = gw.ServeStream(ctx, serverPipe, PeerContext{Transport: "unix-socket"})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		_ = clientPipe.Close()
+		_ = serverPipe.Close()
+		<-serveDone
+	})
+
+	var proj clefpb.Project
+	callGatewayTestRPC(t, clientPipe, "create-proj", clefpb.ClefOp_CLEF_OP_PROJECT_CREATE, &clefpb.CreateProjectRequest{
+		Name: "CoordProj", Dir: repoDir, CoordinatorTool: "claude",
+	}, &proj)
+	mainID := proj.GetMainSessionId()
+
+	// Create a quick chat to verify prepareCoordinatorForRun recursion/isolation guard.
+	var quickSess clefpb.Session
+	callGatewayTestRPC(t, clientPipe, "create-quick", clefpb.ClefOp_CLEF_OP_SESSION_CREATE, &clefpb.CreateSessionRequest{
+		Title: "Quick", ToolId: "claude",
+	}, &quickSess)
+
+	if cfg, mcp, err := gw.prepareCoordinatorForRun(quickSess.GetId()); err != nil || cfg.SocketPath != "" || len(mcp) != 0 {
+		t.Fatalf("expected no coordinator MCP for quick chat, got cfg=%+v mcp=%+v err=%v", cfg, mcp, err)
+	}
+
+	// Deterministic hook simulates sandboxed turns and edits inside child worktrees.
+	var mu sync.Mutex
+	mainBatchPrompts := make([]string, 0, 1)
+	batchDone := make(chan struct{}, 1)
+	twoThreadsStarted := make(chan struct{}, 2)
+	releaseAsyncThreads := make(chan struct{})
+
+	gw.toolExecHook = func(_ context.Context, sessionID, _ string, _ string, prompt string, _ *clefpb.SendPromptRequest) (parsedCLIOutput, error) {
+		sess := gw.sessionSnapshot(sessionID)
+		if sess != nil && sess.GetId() == mainID {
+			mu.Lock()
+			mainBatchPrompts = append(mainBatchPrompts, prompt)
+			mu.Unlock()
+			select {
+			case batchDone <- struct{}{}:
+			default:
+			}
+			return parsedCLIOutput{Text: "Batch synthesized"}, nil
+		}
+		if sess != nil && sess.GetWorktreePath() != "" {
+			if strings.Contains(prompt, "async") {
+				twoThreadsStarted <- struct{}{}
+				<-releaseAsyncThreads
+			}
+			target := filepath.Join(sess.GetWorktreePath(), sess.GetId()+".txt")
+			if err := os.WriteFile(target, []byte("from "+sess.GetId()+"\n"), 0o644); err != nil {
+				return parsedCLIOutput{}, err
+			}
+		}
+		return parsedCLIOutput{Text: "completed " + sessionID}, nil
+	}
+
+	coordCfg, coordMCP, err := gw.prepareCoordinatorForRun(mainID)
+	if err != nil || coordCfg.SocketPath == "" || coordCfg.Token == "" || len(coordMCP) == 0 {
+		t.Fatalf("expected coordinator config for main chat, got cfg=%+v mcp=%+v err=%v", coordCfg, coordMCP, err)
+	}
+	if _, statErr := os.Stat(coordCfg.SocketPath); statErr != nil {
+		t.Fatalf("expected coordinator socket on disk: %v", statErr)
+	}
+	if !strings.Contains(gw.scrubber.ScrubString("leak="+coordCfg.Token), "[REDACTED]") {
+		t.Fatalf("expected coordinator token to be registered in SecretScrubber")
+	}
+
+	client := newUnixCoordClient(coordCfg.SocketPath)
+	t.Cleanup(client.CloseIdleConnections)
+
+	var unauthErr error
+	unauthReq, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://unix/tools", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unauthRes, unauthErr := client.Do(unauthReq)
+	if unauthErr != nil {
+		t.Fatal(unauthErr)
+	}
+	if closeErr := unauthRes.Body.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if unauthRes.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for missing bearer token, got %d", unauthRes.StatusCode)
+	}
+
+	// 2. Authorized GET /tools lists all 5 coordinator tools.
+	toolsReq, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://unix/tools", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolsReq.Header.Set("Authorization", "Bearer "+coordCfg.Token)
+	toolsRes, err := client.Do(toolsReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var toolList []map[string]any
+	if decErr := json.NewDecoder(toolsRes.Body).Decode(&toolList); decErr != nil {
+		t.Fatal(decErr)
+	}
+	if closeErr := toolsRes.Body.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if len(toolList) != 5 {
+		t.Fatalf("expected 5 coordinator tools, got %d", len(toolList))
+	}
+
+	// 3. Synchronous dispatch (wait=true) + recursion guard on child thread.
+	syncOut := postCoordinatorTool(t, client, coordCfg.SocketPath, coordCfg.Token, proj.GetId(), mainID, "project_dispatch_thread", map[string]any{
+		"title":  "Sync Task",
+		"prompt": "do sync work",
+		"wait":   true,
+	})
+	syncThreadID, _ := syncOut["thread_id"].(string)
+	if syncThreadID == "" || syncOut["status"] != "done" || !strings.Contains(syncOut["output_tail"].(string), "completed") {
+		t.Fatalf("unexpected sync dispatch result: %+v", syncOut)
+	}
+	if childCfg, childMCP, childErr := gw.prepareCoordinatorForRun(syncThreadID); childErr != nil || childCfg.SocketPath != "" || len(childMCP) != 0 {
+		t.Fatalf("recursion guard failed for child thread: cfg=%+v mcp=%+v err=%v", childCfg, childMCP, childErr)
+	}
+
+	// Inspect, list, stop, & merge sync thread via coordinator tools.
+	inspected := postCoordinatorTool(t, client, coordCfg.SocketPath, coordCfg.Token, proj.GetId(), mainID, "project_inspect_thread", map[string]any{
+		"thread_id": syncThreadID,
+	})
+	if inspected["thread_id"] != syncThreadID || inspected["diff_summary"] == "" {
+		t.Fatalf("expected diff_summary on inspected thread, got %+v", inspected)
+	}
+
+	listReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://unix/tool", strings.NewReader(`{"id":"lst","name":"project_list_threads","input":{}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	listReq.Header.Set("Authorization", "Bearer "+coordCfg.Token)
+	listReq.Header.Set("Content-Type", "application/json")
+	listReq.Header.Set("X-Solir-Project-Id", proj.GetId())
+	listRes, err := client.Do(listReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if listRes.StatusCode != http.StatusOK {
+		t.Fatalf("project_list_threads status=%d", listRes.StatusCode)
+	}
+	if closeErr := listRes.Body.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+
+	// Cross-project thread inspect must fail.
+	badReqBody, _ := json.Marshal(coordinatorToolCallReq{ID: "x", Name: "project_inspect_thread", Input: json.RawMessage(`{"thread_id":"` + syncThreadID + `"}`)})
+	badReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://unix/tool", strings.NewReader(string(badReqBody)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	badReq.Header.Set("Authorization", "Bearer "+coordCfg.Token)
+	badReq.Header.Set("Content-Type", "application/json")
+	badReq.Header.Set("X-Solir-Project-Id", "proj-other")
+	badRes, err := client.Do(badReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closeErr := badRes.Body.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if badRes.StatusCode == http.StatusOK {
+		t.Fatalf("expected cross-project inspect to be rejected")
+	}
+
+	stopped := postCoordinatorTool(t, client, coordCfg.SocketPath, coordCfg.Token, proj.GetId(), mainID, "project_stop_thread", map[string]any{
+		"thread_id": syncThreadID,
+	})
+	if stopped["status"] != "stopped" {
+		t.Fatalf("expected stopped status, got %+v", stopped)
+	}
+
+	merged := postCoordinatorTool(t, client, coordCfg.SocketPath, coordCfg.Token, proj.GetId(), mainID, "project_merge_thread", map[string]any{
+		"thread_id":        syncThreadID,
+		"cleanup_worktree": true,
+	})
+	if merged["merged"] != true {
+		t.Fatalf("expected sync thread merge=true, got %+v", merged)
+	}
+
+	// 4. Async parallel fan-out (wait=false x 2) -> barrier callback executes ONCE.
+	busCh, unsub := gw.cfg.Bus.Subscribe()
+	defer unsub()
+
+	a1 := postCoordinatorTool(t, client, coordCfg.SocketPath, coordCfg.Token, proj.GetId(), mainID, "project_dispatch_thread", map[string]any{
+		"title":  "Async A",
+		"prompt": "async task A",
+		"wait":   false,
+	})
+	a2 := postCoordinatorTool(t, client, coordCfg.SocketPath, coordCfg.Token, proj.GetId(), mainID, "project_dispatch_thread", map[string]any{
+		"title":  "Async B",
+		"prompt": "async task B",
+		"wait":   false,
+	})
+	if a1["async"] != true || a2["async"] != true {
+		t.Fatalf("expected async=true for both threads: %+v %+v", a1, a2)
+	}
+
+	<-twoThreadsStarted
+	<-twoThreadsStarted
+	close(releaseAsyncThreads)
+
+	select {
+	case <-batchDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for Main Chat batch-barrier callback")
+	}
+
+	mu.Lock()
+	if len(mainBatchPrompts) != 1 {
+		t.Fatalf("expected exactly 1 Main Chat batch callback turn, got %d", len(mainBatchPrompts))
+	}
+	if !strings.Contains(mainBatchPrompts[0], a1["thread_id"].(string)) || !strings.Contains(mainBatchPrompts[0], a2["thread_id"].(string)) {
+		t.Fatalf("expected batch prompt to contain both thread IDs, got %q", mainBatchPrompts[0])
+	}
+	mu.Unlock()
+
+	// Verify both STREAM_BLOCK_KIND_NOTICE events were published for Main Chat.
+	noticeCount := 0
+	for {
+		select {
+		case ev := <-busCh:
+			if ev.DeltaOp == int32(clefpb.SyncDeltaOp_SYNC_DELTA_OP_ITEM_COMPLETED) && ev.SessionID == mainID {
+				var blk clefpb.StreamBlock
+				if pErr := proto.Unmarshal(ev.RawProto, &blk); pErr == nil && blk.GetKind() == clefpb.StreamBlockKind_STREAM_BLOCK_KIND_NOTICE {
+					noticeCount++
+				}
+			}
+		default:
+			goto doneReading
+		}
+	}
+doneReading:
+	if noticeCount < 2 {
+		t.Fatalf("expected at least 2 STREAM_BLOCK_KIND_NOTICE events on Main Chat, got %d", noticeCount)
+	}
+
+	// 5. Gateway.Close() must remove the UDS socket file cleanly without leaking keep-alive conns.
+	client.CloseIdleConnections()
+	if closeErr := gw.Close(); closeErr != nil {
+		t.Fatalf("gw.Close: %v", closeErr)
+	}
+	if _, statErr := os.Stat(coordCfg.SocketPath); !os.IsNotExist(statErr) {
+		t.Fatalf("expected coordinator socket %q to be removed on Close, statErr=%v", coordCfg.SocketPath, statErr)
+	}
+}

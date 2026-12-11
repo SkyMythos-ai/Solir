@@ -97,10 +97,11 @@ func (l *SandboxLayout) ImportHostAuth(userHome, profileID, toolID string) ([]st
 		return nil, err
 	}
 	relPaths := authFilesForTool(toolID)
-	if len(relPaths) == 0 {
+	hasKeychain := hasKeychainAuthForTool(toolID)
+	if len(relPaths) == 0 && !hasKeychain {
 		return nil, fmt.Errorf("no auth import mapping for tool %q", toolID)
 	}
-	copied := make([]string, 0, len(relPaths))
+	copied := make([]string, 0, len(relPaths)+1)
 	for _, rel := range relPaths {
 		src := filepath.Join(userHome, rel)
 		dst := filepath.Join(profileHome, rel)
@@ -112,6 +113,13 @@ func (l *SandboxLayout) ImportHostAuth(userHome, profileID, toolID string) ([]st
 		}
 		copied = append(copied, rel)
 	}
+	if hasKeychain {
+		kcCopied, kcErr := importHostKeychainAuth(userHome, profileHome, toolID)
+		copied = append(copied, kcCopied...)
+		if kcErr != nil && len(copied) == 0 {
+			return copied, kcErr
+		}
+	}
 	return copied, nil
 }
 
@@ -121,6 +129,8 @@ func authFilesForTool(toolID string) []string {
 		return []string{".claude/.credentials.json", ".claude.json"}
 	case "codex":
 		return []string{".codex/auth.json", ".codex/config.toml"}
+	case "agy":
+		return []string{".gemini/antigravity-cli/settings.json"}
 	case "gemini":
 		return []string{".gemini/oauth_creds.json", ".gemini/settings.json"}
 	case "qwen":

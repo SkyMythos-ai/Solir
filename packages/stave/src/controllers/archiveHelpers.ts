@@ -80,6 +80,11 @@ export async function setProjectArchived(
   });
 }
 
+function keepProjectItems<T>(projectId: string | null, items: readonly T[]): readonly T[] {
+  if (projectId) return items;
+  return [];
+}
+
 export async function deleteProject(
   ctx: ControllerContext,
   intent: ParsedIntentByKind<"project.delete">
@@ -93,10 +98,24 @@ export async function deleteProject(
     });
     const prev = ctx.store.getState();
     const remaining = prev.projects.filter((p) => p.id !== intent.projectId);
+    const remainingSessions = prev.sessions.filter((s) => s.projectId !== intent.projectId);
     let nextProjectId = prev.activeProjectId;
+    let nextSessionId = prev.activeSessionId;
     if (prev.activeProjectId === intent.projectId) {
       nextProjectId = null;
     }
-    ctx.store.setState({ projects: remaining, activeProjectId: nextProjectId });
+    if (!remainingSessions.some((s) => s.id === nextSessionId)) {
+      nextSessionId = pickNextUnarchivedSessionId(remainingSessions);
+      const nextSess = remainingSessions.find((s) => s.id === nextSessionId);
+      nextProjectId = nextSess?.projectId ?? nextProjectId;
+    }
+    ctx.store.setState({
+      projects: remaining,
+      sessions: remainingSessions,
+      activeProjectId: nextProjectId,
+      activeSessionId: nextSessionId,
+      diffs: keepProjectItems(nextProjectId, prev.diffs),
+      files: keepProjectItems(nextProjectId, prev.files),
+    });
   });
 }

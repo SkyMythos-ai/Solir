@@ -5,25 +5,11 @@ import type { CLIRuntimeInfo } from "@solir/protocol";
 import { useI18n } from "../i18n";
 import { useDispatch, useSlice } from "../primitives/StaveContext";
 import { CliBrandIcon, resolveCliDisplayName } from "./CliBrandIcon";
+import { readFileAsBase64 } from "./composerPaste";
 import { ComposerMaasSwitch } from "./ComposerMaasSwitch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 
 const DEFAULT_VALUE = "__default__";
-
-function extractBase64Payload(result: string | ArrayBuffer | null): string {
-  if (typeof result !== "string") return "";
-  const idx = result.indexOf(",");
-  if (idx < 0) return "";
-  return result.slice(idx + 1);
-}
-
-function readFileAsBase64(file: File, onDone: (base64: string) => void): void {
-  const reader = new FileReader();
-  reader.addEventListener("load", () => {
-    onDone(extractBase64Payload(reader.result));
-  });
-  reader.readAsDataURL(file);
-}
 
 export function AttachmentPills() {
   const dispatch = useDispatch();

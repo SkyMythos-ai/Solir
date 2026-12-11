@@ -61,6 +61,12 @@ func buildBwrapArgs(spec ExecSpec, profileHome, tmpDir string) []string {
 	if spec.WorkDir != "" {
 		args = append(args, "--bind", spec.WorkDir, spec.WorkDir)
 	}
+	if spec.CoordinatorSocket != "" && spec.CoordinatorBinary != "" {
+		args = append(args,
+			"--ro-bind", spec.CoordinatorBinary, spec.CoordinatorBinary,
+			"--bind", spec.CoordinatorSocket, spec.CoordinatorSocket,
+		)
+	}
 	for _, g := range spec.Grants {
 		if g.Scope == ScopeDeny || g.Path == "" {
 			continue

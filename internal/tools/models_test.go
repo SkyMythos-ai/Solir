@@ -30,6 +30,18 @@ func TestCatalogForCLIAgyAndQwen(t *testing.T) {
 	if len(agyCat.ModelEffortLevels["gemini-pro-orchestrator-neon"]) != 0 {
 		t.Fatalf("expected orchestrator model to have zero effort levels, got %v", agyCat.ModelEffortLevels["gemini-pro-orchestrator-neon"])
 	}
+	if ContextWindowForModel("claude", "claude-sonnet-4-6") != 200_000 {
+		t.Fatalf("expected claude context window 200000")
+	}
+	if ContextWindowForModel("codex", "gpt-5.3-codex") != 400_000 {
+		t.Fatalf("expected codex gpt-5.3-codex context window 400000")
+	}
+	if ContextWindowForModel("agy", "gemini-4-neon") != 1_048_576 {
+		t.Fatalf("expected agy gemini-4-neon context window 1048576")
+	}
+	if ContextWindowForModel("agy", "claude-opus-5-5") != 200_000 {
+		t.Fatalf("expected agy claude-opus-5-5 context window 200000")
+	}
 
 	if qwenCat := CatalogForCLI("qwen"); qwenCat.DefaultModel == "" || len(qwenCat.Models) == 0 {
 		t.Fatalf("expected non-empty qwen catalog, got %+v", qwenCat)

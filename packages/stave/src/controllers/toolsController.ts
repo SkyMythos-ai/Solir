@@ -13,6 +13,7 @@ import {
 } from "@solir/protocol";
 import { mapToolEntry } from "../clef/mappers";
 import type { ParsedIntentRegistry } from "../intents";
+import { syncClisFromTools } from "./toolsSync";
 import { runWithErrorToast, type ControllerContext } from "./types";
 
 type ToolsHandlers = Pick<
@@ -49,7 +50,12 @@ export function createToolsHandlers(ctx: ControllerContext): ToolsHandlers {
           reqInit: { includeAuthCheck: intent.includeAuthCheck },
           resSchema: ListToolsResponseSchema,
         });
-        ctx.store.setState({ tools: res.tools.map(mapToolEntry), miseDetected: res.miseDetected });
+        const tools = res.tools.map(mapToolEntry);
+        ctx.store.setState((s) => ({
+          tools,
+          miseDetected: res.miseDetected,
+          clis: syncClisFromTools(s.clis, tools),
+        }));
       }),
     "tools.setPath": (intent) =>
       runWithErrorToast(ctx, "Failed to set tool path", async () => {
@@ -59,7 +65,8 @@ export function createToolsHandlers(ctx: ControllerContext): ToolsHandlers {
           reqInit: { toolId: intent.toolId, customPath: intent.customPath },
           resSchema: ListToolsResponseSchema,
         });
-        ctx.store.setState({ tools: res.tools.map(mapToolEntry) });
+        const tools = res.tools.map(mapToolEntry);
+        ctx.store.setState((s) => ({ tools, clis: syncClisFromTools(s.clis, tools) }));
       }),
     "tools.install": (intent) =>
       runWithErrorToast(ctx, "Failed to install tool", async () => {
@@ -72,7 +79,8 @@ export function createToolsHandlers(ctx: ControllerContext): ToolsHandlers {
           },
           resSchema: ListToolsResponseSchema,
         });
-        ctx.store.setState({ tools: res.tools.map(mapToolEntry) });
+        const tools = res.tools.map(mapToolEntry);
+        ctx.store.setState((s) => ({ tools, clis: syncClisFromTools(s.clis, tools) }));
         ctx.showToast(`Installed ${intent.toolId}`);
       }),
     "tools.upgrade": (intent) =>
@@ -83,7 +91,8 @@ export function createToolsHandlers(ctx: ControllerContext): ToolsHandlers {
           reqInit: { toolId: intent.toolId },
           resSchema: ListToolsResponseSchema,
         });
-        ctx.store.setState({ tools: res.tools.map(mapToolEntry) });
+        const tools = res.tools.map(mapToolEntry);
+        ctx.store.setState((s) => ({ tools, clis: syncClisFromTools(s.clis, tools) }));
         ctx.showToast(`Upgraded ${intent.toolId}`);
       }),
     "settings.setPermissionMode": (intent) =>

@@ -23,6 +23,7 @@ type Runtime struct {
 	authMgr *auth.Manager
 	trust   *auth.TrustAuthority
 	bus     *bus.EventBus
+	projMgr *projects.Manager
 }
 
 // Open wires all Solir control-plane subsystems into a single Clef Gateway.
@@ -86,6 +87,7 @@ func Open(eng *supervisor.Engine) (*Runtime, error) {
 		authMgr: authMgr,
 		trust:   trust,
 		bus:     eb,
+		projMgr: projMgr,
 	}, nil
 }
 
@@ -103,8 +105,16 @@ func (r *Runtime) Bus() *bus.EventBus { return r.bus }
 
 // Close shuts down the Clef gateway and its child runtimes cleanly.
 func (r *Runtime) Close() error {
-	if r.gateway != nil {
-		return r.gateway.Close()
+	var firstErr error
+	if r.projMgr != nil {
+		if err := r.projMgr.Close(); err != nil {
+			firstErr = err
+		}
 	}
-	return nil
+	if r.gateway != nil {
+		if err := r.gateway.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }

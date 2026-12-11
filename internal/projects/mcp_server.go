@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -37,19 +38,40 @@ type rpcError struct {
 	Message string `json:"message"`
 }
 
+// CoordinatorMCPConfig configures the zero-port UDS or loopback coordinator MCP server.
+type CoordinatorMCPConfig struct {
+	SocketPath string
+	BridgeURL  string
+	Token      string
+	ProjectID  string
+	SessionID  string
+}
+
 type bridgeCredentials struct {
-	url   string
-	token string
+	socketPath string
+	url        string
+	token      string
+	projectID  string
+	sessionID  string
 }
 
 // RunCoordinatorMCPServer runs a zero-dependency stdio MCP JSON-RPC 2.0 server backed by a project's loopback bridge.
 func RunCoordinatorMCPServer(ctx context.Context, bridgeURL, bridgeToken string, stdin io.Reader, stdout io.Writer) error {
-	creds, err := resolveBridgeCredentials(bridgeURL, bridgeToken)
+	return RunCoordinatorMCPServerWithConfig(ctx, CoordinatorMCPConfig{
+		BridgeURL: bridgeURL,
+		Token:     bridgeToken,
+	}, stdin, stdout)
+}
+
+// RunCoordinatorMCPServerWithConfig runs the stdio MCP JSON-RPC 2.0 server over UDS (preferred) or HTTP bridge URL,
+// dispatching tools/call requests concurrently with bounded worker parallelism.
+func RunCoordinatorMCPServerWithConfig(ctx context.Context, cfg CoordinatorMCPConfig, stdin io.Reader, stdout io.Writer) error {
+	creds, err := resolveCoordinatorMCPConfig(cfg)
 	if err != nil {
 		return err
 	}
 
-	httpClient := &http.Client{Timeout: 10 * time.Minute}
+	httpClient := newCoordinatorHTTPClient(creds)
 	reader := bufio.NewReaderSize(stdin, 64*1024)
 	var writeMu sync.Mutex
 
@@ -63,6 +85,11 @@ func RunCoordinatorMCPServer(ctx context.Context, bridgeURL, bridgeToken string,
 		_, wErr := fmt.Fprintf(stdout, "%s\n", payload)
 		return wErr
 	}
+
+	const maxConcurrentCalls = 16
+	sem := make(chan struct{}, maxConcurrentCalls)
+	var wg sync.WaitGroup
+	defer wg.Wait()
 
 	for {
 		if ctx.Err() != nil {
@@ -82,23 +109,82 @@ func RunCoordinatorMCPServer(ctx context.Context, bridgeURL, bridgeToken string,
 		if uErr := json.Unmarshal(msgBytes, &req); uErr != nil {
 			continue
 		}
+		if req.Method == "tools/call" {
+			if err := dispatchMCPConcurrentCall(ctx, sem, &wg, httpClient, creds, req, writeResp); err != nil {
+				return err
+			}
+			continue
+		}
 		dispatchMCPRequest(ctx, httpClient, creds, req, writeResp)
 	}
 }
 
-func resolveBridgeCredentials(bridgeURL, bridgeToken string) (bridgeCredentials, error) {
-	bridgeURL = strings.TrimRight(strings.TrimSpace(bridgeURL), "/")
-	bridgeToken = strings.TrimSpace(bridgeToken)
-	if bridgeURL == "" {
-		bridgeURL = strings.TrimRight(strings.TrimSpace(os.Getenv("SKYBOT_BRIDGE_URL")), "/")
+func resolveCoordinatorMCPConfig(cfg CoordinatorMCPConfig) (bridgeCredentials, error) {
+	socketPath := fallbackEnv(cfg.SocketPath, "SOLIR_COORDINATOR_SOCKET")
+	bridgeURL := strings.TrimRight(fallbackEnv(cfg.BridgeURL, "SKYBOT_BRIDGE_URL"), "/")
+	token := strings.TrimSpace(cfg.Token)
+	if token == "" {
+		token = fallbackEnv("", "SOLIR_COORDINATOR_TOKEN")
 	}
-	if bridgeToken == "" {
-		bridgeToken = strings.TrimSpace(os.Getenv("SKYBOT_BRIDGE_TOKEN"))
+	if token == "" {
+		token = fallbackEnv("", "SKYBOT_BRIDGE_TOKEN")
 	}
-	if bridgeURL == "" || bridgeToken == "" {
-		return bridgeCredentials{}, errors.New("bridge-url and bridge-token are required")
+	if socketPath != "" {
+		bridgeURL = "http://unix"
 	}
-	return bridgeCredentials{url: bridgeURL, token: bridgeToken}, nil
+	if (socketPath == "" && bridgeURL == "") || token == "" {
+		return bridgeCredentials{}, errors.New("coordinator socket/bridge-url and token are required")
+	}
+	return bridgeCredentials{
+		socketPath: socketPath,
+		url:        bridgeURL,
+		token:      token,
+		projectID:  fallbackEnv(cfg.ProjectID, "SOLIR_COORDINATOR_PROJECT_ID"),
+		sessionID:  fallbackEnv(cfg.SessionID, "SOLIR_COORDINATOR_SESSION_ID"),
+	}, nil
+}
+
+func fallbackEnv(explicit, envKey string) string {
+	trimmed := strings.TrimSpace(explicit)
+	if trimmed != "" {
+		return trimmed
+	}
+	return strings.TrimSpace(os.Getenv(envKey))
+}
+
+func newCoordinatorHTTPClient(creds bridgeCredentials) *http.Client {
+	client := &http.Client{Timeout: 15 * time.Minute}
+	if creds.socketPath == "" {
+		return client
+	}
+	client.Transport = &http.Transport{
+		DialContext: func(dialCtx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(dialCtx, "unix", creds.socketPath)
+		},
+	}
+	return client
+}
+
+func dispatchMCPConcurrentCall(
+	ctx context.Context,
+	sem chan struct{},
+	wg *sync.WaitGroup,
+	client *http.Client,
+	creds bridgeCredentials,
+	req rpcRequest,
+	writeResp func(rpcResponse) error,
+) error {
+	select {
+	case sem <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	wg.Go(func() {
+		defer func() { <-sem }()
+		handleMCPToolsCall(ctx, client, creds, req, isMCPNotification(req.ID), writeResp)
+	})
+	return nil
 }
 
 func isMCPNotification(id json.RawMessage) bool {
@@ -111,7 +197,7 @@ func dispatchMCPRequest(ctx context.Context, client *http.Client, creds bridgeCr
 	switch req.Method {
 	case "initialize":
 		if !isNotification {
-			_ = writeResp(mcpInitializeResponse(req.ID))
+			_ = writeResp(mcpInitializeResponse(req.ID, creds.socketPath != ""))
 		}
 	case "notifications/initialized":
 		// Standard MCP client ready notification.
@@ -134,7 +220,11 @@ func dispatchMCPRequest(ctx context.Context, client *http.Client, creds bridgeCr
 	}
 }
 
-func mcpInitializeResponse(id json.RawMessage) rpcResponse {
+func mcpInitializeResponse(id json.RawMessage, isSolirUDS bool) rpcResponse {
+	serverName := "skybot-coordinator"
+	if isSolirUDS {
+		serverName = "solir-coordinator"
+	}
 	return rpcResponse{
 		JSONRPC: "2.0",
 		ID:      id,
@@ -144,7 +234,7 @@ func mcpInitializeResponse(id json.RawMessage) rpcResponse {
 				"tools": map[string]any{},
 			},
 			"serverInfo": map[string]any{
-				"name":    "skybot-coordinator",
+				"name":    serverName,
 				"version": "1.0.0",
 			},
 		},
@@ -298,12 +388,22 @@ func readContentLengthBody(r *bufio.Reader, headerLine string) ([]byte, error) {
 	return buf, nil
 }
 
+func applyBridgeHeaders(req *http.Request, creds bridgeCredentials) {
+	req.Header.Set("Authorization", "Bearer "+creds.token)
+	if creds.projectID != "" {
+		req.Header.Set("X-Solir-Project-Id", creds.projectID)
+	}
+	if creds.sessionID != "" {
+		req.Header.Set("X-Solir-Session-Id", creds.sessionID)
+	}
+}
+
 func fetchBridgeTools(ctx context.Context, client *http.Client, creds bridgeCredentials) ([]piruntime.ToolDef, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, creds.url+"/tools", nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+creds.token)
+	applyBridgeHeaders(req, creds)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -337,7 +437,7 @@ func callBridgeTool(ctx context.Context, client *http.Client, creds bridgeCreden
 	if err != nil {
 		return piruntime.ToolResult{}, err
 	}
-	req.Header.Set("Authorization", "Bearer "+creds.token)
+	applyBridgeHeaders(req, creds)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {

@@ -84,7 +84,10 @@ export function SessionOverviewCard() {
           if (overview.threads.length > 0) setThreadsExpanded((prev) => !prev);
         }}
         onOpenApprovals={() => openTab("tasks")}
-        onOpenThread={(th) => openTab(tabForThread(th.diffFileCount))}
+        onOpenThread={(th) => {
+          void dispatch({ kind: "session.select", sessionId: th.id });
+          openTab(tabForThread(th.diffFileCount));
+        }}
       />
     </div>
   );

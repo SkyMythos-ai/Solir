@@ -58,6 +58,7 @@ export function createInitialState(capabilities: Capabilities): StaveState {
     activeApprovalModalId: null,
     toastMessage: null,
     isStreaming: false,
+    streamingBySession: {},
     permissionMode: "standard",
     sandbox: null,
     computerUseHost: null,
@@ -92,6 +93,7 @@ export function createInitialState(capabilities: Capabilities): StaveState {
     processedIdempotencyKeys: {},
     cliLockedBySession: {},
     approvalsById: {},
+    usageBySession: {},
     threadsBySession: {},
     sideChatBlocks: [],
   };

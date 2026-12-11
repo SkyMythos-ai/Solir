@@ -11,6 +11,8 @@ export interface CLIRuntimeInfo {
   readonly defaultEffort: string;
   readonly effortLevels: readonly string[];
   readonly modelEffortLevels: Readonly<Record<string, readonly string[]>>;
+  readonly defaultContextWindow?: number;
+  readonly modelContextWindows?: Readonly<Record<string, number>>;
   readonly mode: string;
   readonly providerId?: string;
   readonly providerName?: string;
@@ -65,6 +67,17 @@ export interface SessionThreadSummary {
   readonly error?: string;
   readonly exitCode?: number;
   readonly updatedAt: string;
+}
+
+export interface SessionContextUsage {
+  readonly cli: string;
+  readonly model: string;
+  readonly inputTokens: number;
+  readonly cachedTokens: number;
+  readonly outputTokens: number;
+  readonly usedTokens: number;
+  readonly contextWindow: number;
+  readonly source: "reported" | "estimated";
 }
 
 export interface SessionMcpUsage {

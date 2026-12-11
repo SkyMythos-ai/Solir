@@ -34,6 +34,7 @@ const (
 	ClefOp_CLEF_OP_SESSION_FORK              ClefOp = 6
 	ClefOp_CLEF_OP_SESSION_SET_ARCHIVED      ClefOp = 7
 	ClefOp_CLEF_OP_SESSION_UPLOAD_ATTACHMENT ClefOp = 8
+	ClefOp_CLEF_OP_SESSION_MERGE             ClefOp = 9
 	// Reverse kernel -> client approval & grant RPC
 	ClefOp_CLEF_OP_APPROVAL_REQUEST ClefOp = 10
 	// Sandbox & opt-in host discovery
@@ -92,6 +93,7 @@ var (
 		6:  "CLEF_OP_SESSION_FORK",
 		7:  "CLEF_OP_SESSION_SET_ARCHIVED",
 		8:  "CLEF_OP_SESSION_UPLOAD_ATTACHMENT",
+		9:  "CLEF_OP_SESSION_MERGE",
 		10: "CLEF_OP_APPROVAL_REQUEST",
 		20: "CLEF_OP_SANDBOX_GET",
 		21: "CLEF_OP_SANDBOX_MOVE_ROOT",
@@ -141,6 +143,7 @@ var (
 		"CLEF_OP_SESSION_FORK":                 6,
 		"CLEF_OP_SESSION_SET_ARCHIVED":         7,
 		"CLEF_OP_SESSION_UPLOAD_ATTACHMENT":    8,
+		"CLEF_OP_SESSION_MERGE":                9,
 		"CLEF_OP_APPROVAL_REQUEST":             10,
 		"CLEF_OP_SANDBOX_GET":                  20,
 		"CLEF_OP_SANDBOX_MOVE_ROOT":            21,
@@ -274,7 +277,7 @@ var File_solir_clef_v1_ops_proto protoreflect.FileDescriptor
 
 const file_solir_clef_v1_ops_proto_rawDesc = "" +
 	"\n" +
-	"\x17solir/clef/v1/ops.proto\x12\rsolir.clef.v1*\xac\v\n" +
+	"\x17solir/clef/v1/ops.proto\x12\rsolir.clef.v1*\xc7\v\n" +
 	"\x06ClefOp\x12\x17\n" +
 	"\x13CLEF_OP_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19CLEF_OP_SESSION_BOOTSTRAP\x10\x01\x12\x1a\n" +
@@ -284,7 +287,8 @@ const file_solir_clef_v1_ops_proto_rawDesc = "" +
 	"\x14CLEF_OP_SESSION_STOP\x10\x05\x12\x18\n" +
 	"\x14CLEF_OP_SESSION_FORK\x10\x06\x12 \n" +
 	"\x1cCLEF_OP_SESSION_SET_ARCHIVED\x10\a\x12%\n" +
-	"!CLEF_OP_SESSION_UPLOAD_ATTACHMENT\x10\b\x12\x1c\n" +
+	"!CLEF_OP_SESSION_UPLOAD_ATTACHMENT\x10\b\x12\x19\n" +
+	"\x15CLEF_OP_SESSION_MERGE\x10\t\x12\x1c\n" +
 	"\x18CLEF_OP_APPROVAL_REQUEST\x10\n" +
 	"\x12\x17\n" +
 	"\x13CLEF_OP_SANDBOX_GET\x10\x14\x12\x1d\n" +

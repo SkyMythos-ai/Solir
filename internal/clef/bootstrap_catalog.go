@@ -2,6 +2,7 @@ package clef
 
 import (
 	"context"
+	"maps"
 	"slices"
 
 	clefpb "github.com/SkyMythos-ai/skybot/internal/clef/pb"
@@ -28,20 +29,22 @@ func (g *Gateway) buildBootstrapCLIs(toolList []tools.ToolEntry) []*clefpb.CliRu
 			name = id
 		}
 		pb := &clefpb.CliRuntimeInfo{
-			Id:                id,
-			Name:              name,
-			Cmd:               id,
-			Path:              entry.BinaryPath,
-			Ver:               entry.Version,
-			DefaultModel:      cat.DefaultModel,
-			Models:            append([]string(nil), cat.Models...),
-			DefaultEffort:     cat.DefaultEffort,
-			EffortLevels:      append([]string(nil), cat.EffortLevels...),
-			ModelEffortLevels: toEffortListMap(cat.ModelEffortLevels),
-			Mode:              "native",
-			SupportsMaas:      maas.IsTargetCLI(id),
-			Enabled:           true,
-			Found:             entry.Installed,
+			Id:                   id,
+			Name:                 name,
+			Cmd:                  id,
+			Path:                 entry.BinaryPath,
+			Ver:                  entry.Version,
+			DefaultModel:         cat.DefaultModel,
+			Models:               append([]string(nil), cat.Models...),
+			DefaultEffort:        cat.DefaultEffort,
+			EffortLevels:         append([]string(nil), cat.EffortLevels...),
+			ModelEffortLevels:    toEffortListMap(cat.ModelEffortLevels),
+			DefaultContextWindow: cat.DefaultContextWindow,
+			ModelContextWindows:  maps.Clone(cat.ModelContextWindows),
+			Mode:                 "native",
+			SupportsMaas:         maas.IsTargetCLI(id),
+			Enabled:              true,
+			Found:                entry.Installed,
 		}
 		g.applyMaasToCLI(pb, id)
 		out = append(out, pb)
@@ -68,6 +71,17 @@ func (g *Gateway) applyMaasToCLI(pb *clefpb.CliRuntimeInfo, cliID string) {
 	}
 	if cfg.DefaultModel != "" && slices.Contains(pb.Models, cfg.DefaultModel) {
 		pb.DefaultModel = cfg.DefaultModel
+	}
+	if pb.ModelContextWindows == nil {
+		pb.ModelContextWindows = make(map[string]int64, len(prov.Models))
+	}
+	for _, m := range prov.Models {
+		if m.ContextWindow > 0 {
+			pb.ModelContextWindows[m.ID] = int64(m.ContextWindow)
+		}
+	}
+	if w := pb.ModelContextWindows[pb.DefaultModel]; w > 0 {
+		pb.DefaultContextWindow = w
 	}
 }
 

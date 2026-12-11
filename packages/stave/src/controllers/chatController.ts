@@ -8,6 +8,7 @@ import {
 } from "@solir/protocol";
 import { assertInv08StateSafety } from "../state/store";
 import type { ParsedIntentByKind, ParsedIntentRegistry } from "../intents";
+import { updateSessionStreaming } from "./syncController";
 import { runWithErrorToast, showErrorToast, type ControllerContext } from "./types";
 
 type ChatHandlers = Pick<
@@ -19,6 +20,7 @@ function buildSendReqInit(
   prev: ReturnType<ControllerContext["store"]["getState"]>,
   intent: ParsedIntentByKind<"chat.send">
 ) {
+  const targetSession = prev.sessions.find((s) => s.id === intent.sessionId);
   return {
     sessionId: intent.sessionId,
     prompt: intent.prompt,
@@ -28,9 +30,14 @@ function buildSendReqInit(
     attachments: [...(intent.attachments ?? prev.composerAttachments)],
     mountedSkills: [...(intent.mountedSkills ?? prev.composerMountedSkills)],
     mountedMcps: [...(intent.mountedMcps ?? prev.composerMountedMcps)],
-    projectId: prev.activeProjectId ?? "",
+    projectId: targetSession?.projectId ?? prev.activeProjectId ?? "",
     idempotencyKey: intent.idempotencyKey,
   };
+}
+
+function buildUserBlockMeta(attachments: readonly string[]): StreamBlock["meta"] {
+  if (attachments.length === 0) return undefined;
+  return { attachments: [...attachments] };
 }
 
 async function handleChatSend(
@@ -40,6 +47,7 @@ async function handleChatSend(
   const prev = ctx.store.getState();
   if (prev.processedIdempotencyKeys[intent.idempotencyKey]) return;
 
+  const sentAttachments = intent.attachments ?? prev.composerAttachments;
   const userBlock: StreamBlock = {
     id: `blk-user-${intent.idempotencyKey}`,
     sessionId: intent.sessionId,
@@ -47,6 +55,7 @@ async function handleChatSend(
     kind: "text",
     content: intent.prompt,
     cli: intent.cli,
+    meta: buildUserBlockMeta(sentAttachments),
     createdAt: new Date().toISOString(),
   };
   assertInv08StateSafety(userBlock);
@@ -54,7 +63,7 @@ async function handleChatSend(
   const reqInit = buildSendReqInit(prev, intent);
   const currentIds = prev.blockIdsBySession[intent.sessionId] ?? [];
   ctx.store.setState({
-    isStreaming: true,
+    ...updateSessionStreaming(prev, intent.sessionId, true),
     composerAttachments: [],
     cliLockedBySession: { ...prev.cliLockedBySession, [intent.sessionId]: true },
     processedIdempotencyKeys: { ...prev.processedIdempotencyKeys, [intent.idempotencyKey]: true },
@@ -84,7 +93,8 @@ async function handleChatSend(
       },
     });
   } catch (err) {
-    ctx.store.setState({ isStreaming: false });
+    const latest = ctx.store.getState();
+    ctx.store.setState(updateSessionStreaming(latest, intent.sessionId, false));
     showErrorToast(ctx, err, "Failed to dispatch prompt");
   }
 }
@@ -131,7 +141,7 @@ export function createChatHandlers(ctx: ControllerContext): ChatHandlers {
           reqInit: { sessionId },
           resSchema: TurnEventSchema,
         });
-        ctx.store.setState({ isStreaming: false });
+        ctx.store.setState(updateSessionStreaming(ctx.store.getState(), sessionId, false));
       }),
     "sidechat.send": (intent) => handleSideChatSend(ctx, intent),
     "block.toggleCollapse": (intent) => {

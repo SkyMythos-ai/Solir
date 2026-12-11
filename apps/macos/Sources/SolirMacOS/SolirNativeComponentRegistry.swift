@@ -27,6 +27,12 @@ struct SolirSessionProjection: Codable, Identifiable, Equatable, Sendable {
     let title: String
     let cli: String
     let pendingApproval: Bool
+    let projectId: String?
+    let parentSessionId: String?
+    let worktreePath: String?
+    let branch: String?
+    let worktreeMode: String?
+    let running: Bool?
 }
 
 struct SolirProjectProjection: Codable, Identifiable, Equatable, Sendable {
@@ -35,6 +41,8 @@ struct SolirProjectProjection: Codable, Identifiable, Equatable, Sendable {
     let dir: String
     let dirs: [String]?
     let branch: String
+    let mainSessionId: String?
+    let isGitRepo: Bool?
 }
 
 struct SolirApprovalProjection: Codable, Identifiable, Equatable, Sendable {
@@ -119,6 +127,17 @@ struct SolirSessionMcpUsageProjection: Codable, Identifiable, Equatable, Sendabl
     let mounted: Bool
 }
 
+struct SolirContextUsageProjection: Codable, Equatable, Sendable {
+    let cli: String
+    let model: String
+    let inputTokens: Int
+    let cachedTokens: Int
+    let outputTokens: Int
+    let usedTokens: Int
+    let contextWindow: Int
+    let source: String
+}
+
 struct SolirCLIProjection: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let name: String
@@ -138,6 +157,7 @@ struct SolirHostProjection: Codable, Equatable, Sendable {
     var cliLocked: Bool? = nil
     var selectedModel: String = ""
     var selectedEffort: String = ""
+    var contextUsage: SolirContextUsageProjection? = nil
     var composerAttachments: [String] = []
     var composerMountedSkills: [String] = []
     var composerMountedMcps: [String] = []

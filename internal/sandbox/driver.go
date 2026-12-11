@@ -34,6 +34,8 @@ type ExecSpec struct {
 	AllowDirect       bool // false enforces loopback-only network through NetworkProxy
 	ComputerUseSocket string
 	ComputerUseBinary string
+	CoordinatorSocket string
+	CoordinatorBinary string
 }
 
 // PreparedCmd wraps an *exec.Cmd and a cleanup function for ephemeral sandbox policy files.

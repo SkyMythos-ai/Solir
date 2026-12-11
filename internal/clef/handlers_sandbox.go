@@ -3,6 +3,7 @@ package clef
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -152,13 +153,23 @@ func (g *Gateway) opSandboxImportAuth(_ context.Context, _ *peerConn, req *clefp
 	if err != nil {
 		return nil, err
 	}
-	copied, err := layout.ImportHostAuth(g.cfg.UserHome, fallbackStr(in.GetProfileId(), "default"), in.GetToolId())
+	profileID := fallbackStr(in.GetProfileId(), "default")
+	copied, err := layout.ImportHostAuth(g.cfg.UserHome, profileID, in.GetToolId())
 	if err != nil {
 		return nil, err
 	}
+	if len(copied) > 0 {
+		if strings.EqualFold(in.GetToolId(), "agy") {
+			invalidateAgyAuthMarker(layout.ProfileHome(profileID))
+		}
+		if g.cfg.Tools != nil {
+			out := toolListToPB(g.cfg.Tools.List())
+			g.publishSync(clefpb.SyncTopic_SYNC_TOPIC_TOOLS, clefpb.SyncDeltaOp_SYNC_DELTA_OP_TOOL_UPDATED, "", out)
+		}
+	}
 	return &clefpb.ImportAuthResponse{
 		Imported:    len(copied) > 0,
-		ProfileId:   fallbackStr(in.GetProfileId(), "default"),
+		ProfileId:   profileID,
 		ToolId:      in.GetToolId(),
 		CopiedFiles: copied,
 	}, nil

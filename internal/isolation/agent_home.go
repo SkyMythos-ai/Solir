@@ -118,6 +118,9 @@ func applyCLIBindings(spec validatedRunSpec, out *PreparedRun) {
 		if out.MCPPath != "" {
 			out.CLIArgs = append(out.CLIArgs, "--mcp-config", out.MCPPath)
 		}
+		if spec.systemPrompt != "" {
+			out.CLIArgs = append(out.CLIArgs, "--append-system-prompt", spec.systemPrompt)
+		}
 	case "codex":
 		if out.SettingsPath != "" {
 			out.CLIArgs = append(out.CLIArgs, "-c", "solir_settings="+out.SettingsPath)

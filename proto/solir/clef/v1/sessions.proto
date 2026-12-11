@@ -70,6 +70,8 @@ message Session {
   bool pending_approval = 14;
   string updated_at = 15;
   bool archived = 16;
+  string base_commit = 17;
+  string worktree_mode = 18;
 }
 
 message CreateSessionRequest {
@@ -134,8 +136,34 @@ message ItemDelta {
   string delta = 3;
 }
 
+message ContextUsage {
+  int64 input_tokens = 1;
+  int64 cached_tokens = 2;
+  int64 output_tokens = 3;
+  int64 total_tokens = 4;
+  int64 context_window = 5;
+  string model = 6;
+  string cli = 7;
+  string source = 8;
+}
+
 message TurnEvent {
   string session_id = 1;
   string run_id = 2;
   string error = 3;
+  ContextUsage usage = 4;
+}
+
+message MergeSessionRequest {
+  string session_id = 1;
+  string commit_message = 2;
+  bool cleanup_worktree = 3;
+}
+
+message MergeSessionResponse {
+  string session_id = 1;
+  bool merged = 2;
+  string target_branch = 3;
+  string detail = 4;
+  repeated string conflict_files = 5;
 }

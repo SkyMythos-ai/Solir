@@ -156,13 +156,21 @@ export function mapStreamBlock(pb: PbStreamBlock): StreamBlock {
   };
 }
 
+function mapSessionWorktreeFields(pb: Session) {
+  return {
+    projectId: pb.projectId || undefined,
+    worktreePath: pb.worktreePath || undefined,
+    branch: pb.branch || undefined,
+    baseCommit: pb.baseCommit || undefined,
+    worktreeMode: pb.worktreeMode || undefined,
+  };
+}
+
 export function mapSession(pb: Session): SessionSummary {
   return {
     id: pb.id,
     title: pb.title,
-    projectId: pb.projectId || undefined,
-    worktreePath: pb.worktreePath || undefined,
-    branch: pb.branch || undefined,
+    ...mapSessionWorktreeFields(pb),
     agentProfileId: pb.agentProfileId || undefined,
     sandboxProfileId: pb.sandboxProfileId || undefined,
     parentSessionId: pb.parentSessionId || undefined,
@@ -194,6 +202,7 @@ export function mapProject(pb: Project): WorkspaceProject {
     coordinatorCli: pb.coordinatorTool || "claude",
     isGitRepo: pb.isGitRepo,
     archived: pb.archived,
+    mainSessionId: pb.mainSessionId || undefined,
   };
 }
 

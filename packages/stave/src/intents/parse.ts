@@ -7,6 +7,13 @@ import {
   type NonBlankString,
   type NonEmptyTrimmedString,
 } from "./parsePrimitives";
+import {
+  parseSessionCreate,
+  parseSessionFork,
+  parseSessionMerge,
+  parseSessionSetArchived,
+  type ParsedSessionOverrides,
+} from "./parseSession";
 import type { AppIntent, IntentByKind } from "./types";
 
 export {
@@ -20,26 +27,9 @@ export {
   type NonEmptyTrimmedString,
 } from "./parsePrimitives";
 
-const DEFAULT_SESSION_TITLE = "New Solir Session" as NonEmptyTrimmedString;
 const DEFAULT_SANDBOX_PROFILE = "default" as NonEmptyTrimmedString;
 
-type ParsedIntentOverrides = {
-  readonly "session.create": {
-    readonly kind: "session.create";
-    readonly title: NonEmptyTrimmedString;
-    readonly cli?: NonEmptyTrimmedString;
-    readonly projectId?: NonEmptyTrimmedString;
-  };
-  readonly "session.fork": {
-    readonly kind: "session.fork";
-    readonly sessionId: NonEmptyTrimmedString;
-    readonly newWorktree: boolean;
-  };
-  readonly "session.setArchived": {
-    readonly kind: "session.setArchived";
-    readonly sessionId: NonEmptyTrimmedString;
-    readonly archived: boolean;
-  };
+type ParsedIntentOverrides = ParsedSessionOverrides & {
   readonly "chat.send": {
     readonly kind: "chat.send";
     readonly sessionId: NonEmptyTrimmedString;
@@ -108,45 +98,6 @@ export type ParsedIntentRegistry = {
 export type ParsedIntentResult =
   | { readonly ok: true; readonly intent: ParsedAppIntent }
   | { readonly ok: false; readonly toast?: string };
-
-function parseSessionCreate(intent: IntentByKind<"session.create">): ParsedIntentResult {
-  const title = parseOptionalNonEmptyTrimmed(intent.title) ?? DEFAULT_SESSION_TITLE;
-  return {
-    ok: true,
-    intent: {
-      kind: "session.create",
-      title,
-      cli: parseOptionalNonEmptyTrimmed(intent.cli),
-      projectId: parseOptionalNonEmptyTrimmed(intent.projectId),
-    },
-  };
-}
-
-function parseSessionFork(intent: IntentByKind<"session.fork">): ParsedIntentResult {
-  const sessionId = parseNonEmptyTrimmed(intent.sessionId);
-  if (!sessionId) return { ok: false };
-  return {
-    ok: true,
-    intent: {
-      kind: "session.fork",
-      sessionId,
-      newWorktree: intent.newWorktree ?? false,
-    },
-  };
-}
-
-function parseSessionSetArchived(intent: IntentByKind<"session.setArchived">): ParsedIntentResult {
-  const sessionId = parseNonEmptyTrimmed(intent.sessionId);
-  if (!sessionId) return { ok: false };
-  return {
-    ok: true,
-    intent: {
-      kind: "session.setArchived",
-      sessionId,
-      archived: Boolean(intent.archived),
-    },
-  };
-}
 
 function parseChatSend(intent: IntentByKind<"chat.send">): ParsedIntentResult {
   const sessionId = parseNonEmptyTrimmed(intent.sessionId);
@@ -256,6 +207,7 @@ const INTENT_PARSERS: Readonly<
 > = {
   "session.create": parseSessionCreate,
   "session.fork": parseSessionFork,
+  "session.merge": parseSessionMerge,
   "session.setArchived": parseSessionSetArchived,
   "chat.send": parseChatSend,
   "sidechat.send": parseSideChatSend,

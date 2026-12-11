@@ -30,6 +30,54 @@ func ExpandHome(path, userHome string) string {
 	return filepath.Clean(trimmed)
 }
 
+// ResolveGitHead returns the current commit SHA of dir, or "" when dir is not a git repo with HEAD.
+func ResolveGitHead(ctx context.Context, dir string) string {
+	if dir == "" || !isGitRepo(ctx, dir) || !hasGitHEAD(ctx, dir) {
+		return ""
+	}
+	out, err := runGit(ctx, dir, "rev-parse", "HEAD")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// PrepareSessionWorktree creates an isolated git worktree (`solir/<slug>-<shortid>`) when repoDir is a git repository with HEAD.
+// Unlike PrepareWorktree, failures to create a git worktree return an explicit error instead of silently falling back to direct mode.
+func PrepareSessionWorktree(ctx context.Context, repoDir, worktreeBase, sessionID, title string) (workDir, mode, branch, baseCommit string, err error) {
+	info, statErr := os.Stat(repoDir)
+	if statErr != nil || !info.IsDir() {
+		return "", "", "", "", fmt.Errorf("项目目录不存在或不可访问: %s", repoDir)
+	}
+	if !isGitRepo(ctx, repoDir) || !hasGitHEAD(ctx, repoDir) {
+		return repoDir, "direct", currentGitBranch(ctx, repoDir), "", nil
+	}
+
+	baseCommit = ResolveGitHead(ctx, repoDir)
+	shortID := sessionID
+	if len(shortID) > 8 {
+		shortID = shortID[len(shortID)-8:]
+	}
+	slug := slugify(title)
+	if slug == "" {
+		slug = "thread"
+	}
+	branch = fmt.Sprintf("solir/%s-%s", slug, shortID)
+	wtPath := filepath.Join(worktreeBase, slug+"-"+shortID)
+	if mkErr := os.MkdirAll(filepath.Dir(wtPath), 0o755); mkErr != nil {
+		return "", "", "", "", mkErr
+	}
+	if _, sErr := os.Stat(wtPath); sErr == nil {
+		_ = os.RemoveAll(wtPath)
+	}
+
+	out, wErr := runGit(ctx, repoDir, "worktree", "add", "-b", branch, wtPath, "HEAD")
+	if wErr != nil {
+		return "", "", "", "", fmt.Errorf("git worktree 创建失败 (%w): %s", wErr, strings.TrimSpace(out))
+	}
+	return wtPath, "worktree", branch, baseCommit, nil
+}
+
 // PrepareWorktree creates an isolated git worktree (`skybot/<slug>-<shortid>`) when repoDir is a git repository with HEAD.
 // For non-git directories or empty repositories, it safely falls back to direct mode on repoDir.
 func PrepareWorktree(ctx context.Context, repoDir, worktreeBase, threadID, title string) (workDir, mode, branch string, err error) {
@@ -71,14 +119,30 @@ func PrepareWorktree(ctx context.Context, repoDir, worktreeBase, threadID, title
 
 // CollectDiff gathers git status, per-file line counts, and bounded patch previews inside workDir.
 func CollectDiff(ctx context.Context, workDir string) (summary string, files []DiffFile) {
+	return CollectWorktreeDiff(ctx, workDir, "")
+}
+
+// CollectWorktreeDiff gathers git status, per-file line counts, and bounded patch previews
+// inside workDir relative to baseCommit (falling back to HEAD / working tree when empty).
+func CollectWorktreeDiff(ctx context.Context, workDir, baseCommit string) (summary string, files []DiffFile) {
 	files = []DiffFile{}
 	if workDir == "" || !isGitRepo(ctx, workDir) {
 		return "非 Git 仓库，无 Diff 统计", files
 	}
 
+	ref := strings.TrimSpace(baseCommit)
+	if ref == "" && hasGitHEAD(ctx, workDir) {
+		ref = "HEAD"
+	}
 	statusOut, _ := runGit(ctx, workDir, "status", "--porcelain")
-	numstatOut, _ := runGit(ctx, workDir, "diff", "--numstat")
-	patchOut, _ := runGit(ctx, workDir, "diff", "--no-ext-diff")
+	var numstatOut, patchOut string
+	if ref != "" {
+		numstatOut, _ = runGit(ctx, workDir, "diff", "--numstat", ref)
+		patchOut, _ = runGit(ctx, workDir, "diff", "--no-ext-diff", ref)
+	} else {
+		numstatOut, _ = runGit(ctx, workDir, "diff", "--numstat")
+		patchOut, _ = runGit(ctx, workDir, "diff", "--no-ext-diff")
+	}
 
 	statByFile := parseGitNumstat(numstatOut)
 	patchByFile := splitUnifiedDiff(patchOut)
@@ -181,6 +245,126 @@ func InspectRepo(ctx context.Context, dir string) (isGit bool, branch string) {
 		return false, ""
 	}
 	return true, currentGitBranch(ctx, dir)
+}
+
+// RemoveWorktreeAndBranch removes an isolated git worktree and deletes its temporary thread branch.
+func RemoveWorktreeAndBranch(ctx context.Context, repoDir, worktreeBase, worktreePath, branch string) error {
+	rmErr := RemoveWorktree(ctx, repoDir, worktreeBase, worktreePath)
+	cleanBranch := strings.TrimSpace(branch)
+	if repoDir != "" && isGitRepo(ctx, repoDir) && (strings.HasPrefix(cleanBranch, "solir/") || strings.HasPrefix(cleanBranch, "skybot/")) {
+		_, _ = runGit(ctx, repoDir, "branch", "-D", cleanBranch)
+	}
+	return rmErr
+}
+
+// MergeWorktreeResult captures the outcome of squash-merging a thread worktree into the main repository.
+type MergeWorktreeResult struct {
+	Merged        bool
+	TargetBranch  string
+	Detail        string
+	ConflictFiles []string
+}
+
+// MergeWorktreeIntoProject commits any pending worktree edits, validates the main repo is clean,
+// and squash-merges branch into repoDir (rolling back cleanly on conflicts).
+func MergeWorktreeIntoProject(ctx context.Context, repoDir, worktreePath, branch, baseCommit, commitMsg string) (MergeWorktreeResult, error) {
+	_ = baseCommit
+	if err := validateMergeInputs(ctx, repoDir, worktreePath, branch); err != nil {
+		return MergeWorktreeResult{}, err
+	}
+	msg := strings.TrimSpace(commitMsg)
+	if msg == "" {
+		msg = "solir: merge thread " + branch
+	}
+	if err := commitDirtyWorktree(ctx, worktreePath, msg); err != nil {
+		return MergeWorktreeResult{}, err
+	}
+	targetBranch := currentGitBranch(ctx, repoDir)
+	if err := ensureMainRepoCleanForMerge(ctx, repoDir); err != nil {
+		return MergeWorktreeResult{}, err
+	}
+	if _, diffErr := runGit(ctx, repoDir, "diff", "--quiet", "HEAD", branch); diffErr == nil {
+		return MergeWorktreeResult{Merged: true, TargetBranch: targetBranch, Detail: "No changes to merge"}, nil
+	}
+	return applySquashMerge(ctx, repoDir, branch, targetBranch, msg)
+}
+
+func validateMergeInputs(ctx context.Context, repoDir, worktreePath, branch string) error {
+	if repoDir == "" || !isGitRepo(ctx, repoDir) {
+		return fmt.Errorf("main project directory is not a git repository: %s", repoDir)
+	}
+	if worktreePath == "" || !isGitRepo(ctx, worktreePath) {
+		return fmt.Errorf("thread worktree is not a git repository: %s", worktreePath)
+	}
+	if strings.TrimSpace(branch) == "" {
+		return fmt.Errorf("thread branch is required for merge")
+	}
+	return nil
+}
+
+func commitDirtyWorktree(ctx context.Context, worktreePath, commitMsg string) error {
+	statusOut, err := runGit(ctx, worktreePath, "status", "--porcelain")
+	if err != nil {
+		return fmt.Errorf("inspect worktree status: %w", err)
+	}
+	if strings.TrimSpace(statusOut) == "" {
+		return nil
+	}
+	if out, addErr := runGit(ctx, worktreePath, "add", "-A"); addErr != nil {
+		return fmt.Errorf("stage worktree changes (%w): %s", addErr, strings.TrimSpace(out))
+	}
+	if out, cErr := runGit(ctx, worktreePath, "-c", "user.name=Solir", "-c", "user.email=solir@local", "commit", "-m", commitMsg); cErr != nil {
+		return fmt.Errorf("commit worktree changes (%w): %s", cErr, strings.TrimSpace(out))
+	}
+	return nil
+}
+
+func ensureMainRepoCleanForMerge(ctx context.Context, repoDir string) error {
+	statusOut, err := runGit(ctx, repoDir, "status", "--porcelain", "--untracked-files=no")
+	if err != nil {
+		return fmt.Errorf("inspect main repo status: %w", err)
+	}
+	if strings.TrimSpace(statusOut) != "" {
+		return fmt.Errorf("main workspace has uncommitted changes; commit or stash before merging thread")
+	}
+	return nil
+}
+
+func applySquashMerge(ctx context.Context, repoDir, branch, targetBranch, commitMsg string) (MergeWorktreeResult, error) {
+	if out, mErr := runGit(ctx, repoDir, "merge", "--squash", branch); mErr != nil {
+		conflictOut, _ := runGit(ctx, repoDir, "diff", "--name-only", "--diff-filter=U")
+		conflicts := parseNonEmptyLines(conflictOut)
+		_, _ = runGit(ctx, repoDir, "reset", "--merge")
+		detail := "Merge conflict detected"
+		if len(conflicts) == 0 && strings.TrimSpace(out) != "" {
+			detail = strings.TrimSpace(out)
+		}
+		return MergeWorktreeResult{
+			Merged:        false,
+			TargetBranch:  targetBranch,
+			Detail:        detail,
+			ConflictFiles: conflicts,
+		}, nil
+	}
+	if out, cErr := runGit(ctx, repoDir, "-c", "user.name=Solir", "-c", "user.email=solir@local", "commit", "-m", commitMsg); cErr != nil {
+		_, _ = runGit(ctx, repoDir, "reset", "--merge")
+		return MergeWorktreeResult{}, fmt.Errorf("commit squashed merge (%w): %s", cErr, strings.TrimSpace(out))
+	}
+	return MergeWorktreeResult{
+		Merged:       true,
+		TargetBranch: targetBranch,
+		Detail:       fmt.Sprintf("Merged %s into %s", branch, targetBranch),
+	}, nil
+}
+
+func parseNonEmptyLines(raw string) []string {
+	var out []string
+	for line := range strings.SplitSeq(raw, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 // RemoveWorktree removes an isolated git worktree safely under worktreeBase.

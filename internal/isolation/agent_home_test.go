@@ -76,6 +76,10 @@ func TestPrepareEphemeralRunL0Validation(t *testing.T) {
 	if !strings.HasPrefix(prep.RunDir, home) || len(prep.CLIArgs) < 2 || prep.CLIArgs[0] != "--settings" {
 		t.Fatalf("unexpected normalized PreparedRun: %+v", prep)
 	}
+	joinedClaudeArgs := strings.Join(prep.CLIArgs, " ")
+	if !strings.Contains(joinedClaudeArgs, "--append-system-prompt keep invariants") {
+		t.Fatalf("expected --append-system-prompt in claude CLIArgs, got %v", prep.CLIArgs)
+	}
 
 	codexPrep, err := PrepareEphemeralRun(AgentRunSpec{
 		RunID:     "run-codex-cua",

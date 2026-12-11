@@ -2,33 +2,38 @@ import {
   BootstrapRequestSchema,
   BootstrapResponseSchema,
   ClefOp,
-  CreateProjectRequestSchema,
   CreateSessionRequestSchema,
-  DeleteSessionRequestSchema,
-  ForkSessionRequestSchema,
-  ProjectSchema,
   SessionSchema,
-  StopSessionRequestSchema,
   SyncTopic,
-  TurnEventSchema,
 } from "@solir/protocol";
 import {
   parseBootstrapState,
   resolveActiveSessionId,
   type ParsedBootstrapState,
 } from "../clef/bootstrapMapper";
-import { mapProject, mapSession } from "../clef/mappers";
+import { mapSession } from "../clef/mappers";
 import type { ParsedIntentRegistry } from "../intents";
 import type { StaveState } from "../state/store";
 import { deleteProject, setProjectArchived, setSessionArchived } from "./archiveHelpers";
 import { resolveCliSelection, type CliSelectionPatch } from "./cliSelection";
 import {
   addProjectDraftDir,
+  createProject,
   pickProjectDirectory,
+  refreshProjectWorkspace,
   removeProjectDraftDir,
   selectProject,
   setProjectDraft,
 } from "./projectHelpers";
+import {
+  deleteSession,
+  forkSession,
+  keepOrClearProjectItems,
+  mergeSession,
+  refreshActiveWorkspaceDiff,
+  selectSession,
+  stopSession,
+} from "./sessionThreadHelpers";
 import { runWithErrorToast, type ControllerContext } from "./types";
 
 type SessionHandlers = Pick<
@@ -40,6 +45,8 @@ type SessionHandlers = Pick<
   | "session.setArchived"
   | "session.stop"
   | "session.fork"
+  | "session.merge"
+  | "workspace.refreshDiff"
   | "project.setDraft"
   | "project.addDraftDir"
   | "project.removeDraftDir"
@@ -78,12 +85,16 @@ async function runBootstrap(ctx: ControllerContext): Promise<void> {
     const parsed = parseBootstrapState(boot);
     const current = ctx.store.getState();
     const cliPatch = resolveBootstrapCliPatch(parsed, current);
+    const nextSessionId = resolveActiveSessionId(parsed.sessions, current.activeSessionId);
+    const activeSess = parsed.sessions.find((s) => s.id === nextSessionId);
+    const nextProjectId = activeSess?.projectId ?? current.activeProjectId;
     ctx.store.setState({
       connected: true,
       runtimeMode: "live",
       ...parsed,
       ...cliPatch,
-      activeSessionId: resolveActiveSessionId(parsed.sessions, current.activeSessionId),
+      activeSessionId: nextSessionId,
+      activeProjectId: nextProjectId,
     });
     const hostCua = ctx.native.desktop.computerUse;
     if (hostCua) {
@@ -104,48 +115,9 @@ async function runBootstrap(ctx: ControllerContext): Promise<void> {
       ],
       "stave"
     );
-  });
-}
-
-function resolveCreateProjectDirs(
-  fallbackDir: string,
-  extraDirs: readonly string[] | undefined
-): string[] {
-  if (extraDirs && extraDirs.length > 0) return [...extraDirs];
-  return [fallbackDir];
-}
-
-async function runCreateProject(
-  ctx: ControllerContext,
-  intent: Parameters<SessionHandlers["project.create"]>[0]
-): Promise<void> {
-  await runWithErrorToast(ctx, "Failed to create workspace", async () => {
-    const dirs = resolveCreateProjectDirs(intent.dir, intent.dirs);
-    const created = mapProject(
-      await ctx.clef.call({
-        op: ClefOp.PROJECT_CREATE,
-        reqSchema: CreateProjectRequestSchema,
-        reqInit: {
-          name: intent.name,
-          dir: dirs[0] ?? intent.dir,
-          dirs,
-          coordinatorTool: intent.coordinatorCli,
-        },
-        resSchema: ProjectSchema,
-      })
-    );
-    const prev = ctx.store.getState();
-    const cliPatch = resolveCliSelection(prev.clis, created.coordinatorCli);
-    ctx.store.setState({
-      projects: [created, ...prev.projects.filter((p) => p.id !== created.id)],
-      activeProjectId: created.id,
-      ...cliPatch,
-      newProjectDialogOpen: false,
-      newProjectName: "",
-      newProjectDir: "",
-      newProjectDirs: [],
-    });
-    ctx.showToast(`Added workspace "${created.name}"`);
+    if (nextProjectId) {
+      await refreshProjectWorkspace(ctx, nextProjectId, nextSessionId);
+    }
   });
 }
 
@@ -158,16 +130,26 @@ function nextSessionLocks(
   return { ...locks, [sessionId]: true };
 }
 
+function resolveSessionToolId(
+  prev: StaveState,
+  intentCli: string | undefined,
+  projectId: string
+): string {
+  if (intentCli) return intentCli;
+  if (!projectId) return prev.selectedCli;
+  const targetProject = prev.projects.find((p) => p.id === projectId);
+  const projectPatch = resolveCliSelection(prev.clis, targetProject?.coordinatorCli);
+  return projectPatch?.selectedCli ?? prev.selectedCli;
+}
+
 async function runCreateSession(
   ctx: ControllerContext,
   intent: Parameters<SessionHandlers["session.create"]>[0]
 ): Promise<void> {
   await runWithErrorToast(ctx, "Failed to create session", async () => {
     const prev = ctx.store.getState();
-    const projectId = intent.projectId ?? prev.activeProjectId ?? "";
-    const targetProject = prev.projects.find((p) => p.id === projectId);
-    const projectPatch = resolveCliSelection(prev.clis, targetProject?.coordinatorCli);
-    const toolId = intent.cli ?? projectPatch?.selectedCli ?? prev.selectedCli;
+    const projectId = intent.projectId ?? "";
+    const toolId = resolveSessionToolId(prev, intent.cli, projectId);
     const created = mapSession(
       await ctx.clef.call({
         op: ClefOp.SESSION_CREATE,
@@ -176,89 +158,52 @@ async function runCreateSession(
           title: intent.title,
           projectId,
           toolId,
+          parentSessionId: intent.parentSessionId ?? "",
+          useWorktree: intent.useWorktree,
         },
         resSchema: SessionSchema,
       })
     );
     const createdPatch = resolveCliSelection(prev.clis, created.cli);
     const nextLocks = nextSessionLocks(prev.cliLockedBySession, created.id, Boolean(intent.cli));
+    const nextProjectId = created.projectId ?? null;
     ctx.store.setState({
       sessions: [created, ...prev.sessions.filter((s) => s.id !== created.id)],
       activeSessionId: created.id,
+      activeProjectId: nextProjectId,
+      isStreaming: Boolean(prev.streamingBySession[created.id]),
       ...createdPatch,
       cliLockedBySession: nextLocks,
       activeTab: "chat",
       mobileDrawerOpen: false,
       blockIdsBySession: { ...prev.blockIdsBySession, [created.id]: [] },
+      diffs: keepOrClearProjectItems(nextProjectId, prev.diffs),
+      files: keepOrClearProjectItems(nextProjectId, prev.files),
     });
     ctx.showToast(`Created session "${created.title}"`);
+    if (nextProjectId) {
+      await refreshProjectWorkspace(ctx, nextProjectId, created.id);
+    }
   });
 }
 
 export function createSessionHandlers(ctx: ControllerContext): SessionHandlers {
   return {
     "session.bootstrap": () => runBootstrap(ctx),
-    "session.select": (intent) => {
-      const prev = ctx.store.getState();
-      const targetSession = prev.sessions.find((s) => s.id === intent.sessionId);
-      const cliPatch = resolveCliSelection(prev.clis, targetSession?.cli);
-      const nextProjectId = targetSession?.projectId ?? prev.activeProjectId;
-      ctx.store.setState({
-        activeSessionId: intent.sessionId,
-        activeProjectId: nextProjectId,
-        ...cliPatch,
-        activeTab: "chat",
-        mobileDrawerOpen: false,
-      });
-    },
+    "session.select": (intent) => selectSession(ctx, intent),
     "session.create": (intent) => runCreateSession(ctx, intent),
-    "session.delete": (intent) =>
-      runWithErrorToast(ctx, "Failed to remove session", async () => {
-        await ctx.clef.call({
-          op: ClefOp.SESSION_DELETE,
-          reqSchema: DeleteSessionRequestSchema,
-          reqInit: { sessionId: intent.sessionId },
-          resSchema: SessionSchema,
-        });
-        const prev = ctx.store.getState();
-        const remaining = prev.sessions.filter((s) => s.id !== intent.sessionId);
-        let nextActive = prev.activeSessionId;
-        if (prev.activeSessionId === intent.sessionId) {
-          nextActive = remaining.find((s) => !s.archived)?.id ?? "";
-        }
-        ctx.store.setState({ sessions: remaining, activeSessionId: nextActive });
-        ctx.showToast("Session removed");
-      }),
+    "session.delete": (intent) => deleteSession(ctx, intent),
     "session.setArchived": (intent) => setSessionArchived(ctx, intent),
-    "session.stop": (intent) =>
-      runWithErrorToast(ctx, "Failed to stop session", async () => {
-        await ctx.clef.call({
-          op: ClefOp.SESSION_STOP,
-          reqSchema: StopSessionRequestSchema,
-          reqInit: { sessionId: intent.sessionId },
-          resSchema: TurnEventSchema,
-        });
-        ctx.store.setState({ isStreaming: false });
-      }),
-    "session.fork": (intent) =>
-      runWithErrorToast(ctx, "Failed to fork session", async () => {
-        const forked = mapSession(
-          await ctx.clef.call({
-            op: ClefOp.SESSION_FORK,
-            reqSchema: ForkSessionRequestSchema,
-            reqInit: { sessionId: intent.sessionId, newWorktree: intent.newWorktree },
-            resSchema: SessionSchema,
-          })
-        );
-        const prev = ctx.store.getState();
-        ctx.store.setState({ sessions: [forked, ...prev.sessions], activeSessionId: forked.id });
-      }),
+    "session.stop": (intent) => stopSession(ctx, intent),
+    "session.fork": (intent) => forkSession(ctx, intent),
+    "session.merge": (intent) => mergeSession(ctx, intent),
+    "workspace.refreshDiff": () => refreshActiveWorkspaceDiff(ctx),
     "project.setDraft": (intent) => setProjectDraft(ctx, intent),
     "project.addDraftDir": (intent) => addProjectDraftDir(ctx, intent),
     "project.removeDraftDir": (intent) => removeProjectDraftDir(ctx, intent),
     "project.pickDirectory": () => pickProjectDirectory(ctx),
     "project.select": (intent) => selectProject(ctx, intent),
-    "project.create": (intent) => runCreateProject(ctx, intent),
+    "project.create": (intent) => createProject(ctx, intent),
     "project.setArchived": (intent) => setProjectArchived(ctx, intent),
     "project.delete": (intent) => deleteProject(ctx, intent),
   };

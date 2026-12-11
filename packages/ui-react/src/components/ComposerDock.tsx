@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from "react";
 import type { MCPServerInfo, SkillInfo } from "@solir/protocol";
 import { useI18n } from "../i18n";
 import { useDispatch, useSlice } from "../primitives/StaveContext";
@@ -7,6 +7,7 @@ import { Textarea } from "./ui/primitives";
 import { ComposerContextStrip } from "./ComposerContextStrip";
 import { AttachmentPills } from "./ComposerControls";
 import { ComposerToolbar } from "./ComposerDockChrome";
+import { extractClipboardFiles, readFileAsBase64, resolvePastedFilename } from "./composerPaste";
 import {
   ComposerSlashMenu,
   extractTrailingSlashQuery,
@@ -38,6 +39,17 @@ function resolveSlashItems(
 function resolveToggleKind(kind: SlashItem["kind"]): "composer.toggleSkill" | "composer.toggleMcp" {
   if (kind === "skill") return "composer.toggleSkill";
   return "composer.toggleMcp";
+}
+
+function uploadPastedFiles(files: readonly File[], dispatch: ReturnType<typeof useDispatch>): void {
+  const now = Date.now();
+  files.forEach((file, idx) => {
+    const filename = resolvePastedFilename(file, idx, now);
+    readFileAsBase64(file, (contentBase64) => {
+      if (!contentBase64) return;
+      void dispatch({ kind: "composer.uploadAttachment", filename, contentBase64 });
+    });
+  });
 }
 
 function useComposerController() {
@@ -99,6 +111,12 @@ function useComposerController() {
     dismissSlash,
     selectSlashEntry,
     submitPrompt,
+    onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => {
+      const files = extractClipboardFiles(event.clipboardData);
+      if (files.length === 0) return;
+      event.preventDefault();
+      uploadPastedFiles(files, dispatch);
+    },
     onDraftChange: (val: string) => {
       setDraft(val);
       setSelectedIndex(0);
@@ -163,6 +181,7 @@ export function ComposerDock() {
                 value={c.draft}
                 onChange={(e) => c.onDraftChange(e.target.value)}
                 onKeyDown={c.onKeyDown}
+                onPaste={c.onPaste}
                 placeholder={t("composer.placeholder")}
                 className="max-h-36 min-h-[44px] px-1.5 py-0.5 text-[14px]"
               />

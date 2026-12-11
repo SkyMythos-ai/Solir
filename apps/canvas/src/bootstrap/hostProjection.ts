@@ -1,5 +1,10 @@
 import type { HostShellProjection } from "@solir/native-spec";
-import { deriveSessionOverview, isSessionCliLocked, type StaveState } from "@solir/stave";
+import {
+  deriveSessionContextUsage,
+  deriveSessionOverview,
+  isSessionCliLocked,
+  type StaveState,
+} from "@solir/stave";
 
 function buildCatalogProjection(state: StaveState) {
   const overview = deriveSessionOverview(state);
@@ -65,6 +70,7 @@ export function buildHostProjection(state: StaveState): HostShellProjection {
     cliLocked: isSessionCliLocked(state),
     selectedModel: state.selectedModel,
     selectedEffort: state.selectedEffort,
+    contextUsage: deriveSessionContextUsage(state),
     composerAttachments: [...state.composerAttachments],
     composerMountedSkills: [...state.composerMountedSkills],
     composerMountedMcps: [...state.composerMountedMcps],
@@ -85,6 +91,12 @@ export function buildHostProjection(state: StaveState): HostShellProjection {
         title: s.title,
         cli: s.cli,
         pendingApproval: s.pendingApproval,
+        projectId: s.projectId,
+        parentSessionId: s.parentSessionId,
+        worktreePath: s.worktreePath,
+        branch: s.branch,
+        worktreeMode: s.worktreeMode,
+        running: Boolean(state.streamingBySession[s.id]),
       })),
     projects: state.projects
       .filter((p) => !p.archived)
@@ -94,6 +106,8 @@ export function buildHostProjection(state: StaveState): HostShellProjection {
         dir: p.dir,
         dirs: p.dirs,
         branch: p.branch,
+        mainSessionId: p.mainSessionId,
+        isGitRepo: p.isGitRepo,
       })),
     approvals: Object.values(state.approvalsById).map((a) => ({
       id: a.id,

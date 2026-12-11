@@ -33,6 +33,7 @@ function SidebarSessionSection({ query }: { query: string }) {
   const filtered = sessions.filter(
     (s) =>
       !s.archived &&
+      !s.projectId &&
       (!query || s.title.toLowerCase().includes(query) || s.cli.toLowerCase().includes(query))
   );
 

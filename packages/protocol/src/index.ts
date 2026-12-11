@@ -39,6 +39,7 @@ export interface StreamBlock {
     readonly channel?: string;
     readonly status?: ApprovalStatus;
     readonly attachmentUri?: string;
+    readonly attachments?: readonly string[];
     readonly isError?: boolean;
     readonly model?: string;
   };
@@ -75,6 +76,8 @@ export interface SessionSummary {
   readonly pendingApproval: boolean;
   readonly updatedAt: string;
   readonly archived?: boolean;
+  readonly baseCommit?: string;
+  readonly worktreeMode?: string;
 }
 
 export interface WorkspaceProject {
@@ -86,6 +89,7 @@ export interface WorkspaceProject {
   readonly coordinatorCli: string;
   readonly isGitRepo: boolean;
   readonly archived: boolean;
+  readonly mainSessionId?: string;
 }
 
 export interface AgentProfileSummary {

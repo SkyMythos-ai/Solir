@@ -19,6 +19,8 @@ export type AppIntent =
       readonly title?: string;
       readonly cli?: string;
       readonly projectId?: string;
+      readonly parentSessionId?: string;
+      readonly useWorktree?: boolean;
     } & JsonObject)
   | ({ readonly kind: "session.delete"; readonly sessionId: string } & JsonObject)
   | ({
@@ -31,6 +33,12 @@ export type AppIntent =
       readonly kind: "session.fork";
       readonly sessionId: string;
       readonly newWorktree?: boolean;
+    } & JsonObject)
+  | ({
+      readonly kind: "session.merge";
+      readonly sessionId: string;
+      readonly commitMessage?: string;
+      readonly cleanupWorktree?: boolean;
     } & JsonObject)
   | ({
       readonly kind: "chat.send";
@@ -185,6 +193,7 @@ export type AppIntent =
       readonly kind: "workspace.openInHost";
       readonly path: string;
     } & JsonObject)
+  | ({ readonly kind: "workspace.refreshDiff" } & JsonObject)
   | ({
       readonly kind: "ui.copyText";
       readonly text: string;

@@ -74,16 +74,30 @@ func (g *Gateway) opProjectCreate(ctx context.Context, _ *peerConn, req *clefpb.
 	if name == "" {
 		name = filepath.Base(cleanDir)
 	}
+	coordTool := fallbackStr(in.GetCoordinatorTool(), "claude")
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	mainSess := &clefpb.Session{
+		Id:               fmt.Sprintf("sess-%d", time.Now().UTC().UnixNano()+1),
+		Title:            name,
+		ProjectId:        id,
+		WorktreeMode:     "direct",
+		SandboxProfileId: "default",
+		ToolId:           coordTool,
+		PermissionMode:   g.currentPermissionMode(),
+		UpdatedAt:        nowStr,
+	}
 	pbProj := &clefpb.Project{
 		Id: id, Name: name, Dir: cleanDir, Dirs: dirs,
-		Branch: fallbackStr(branch, "main"), CoordinatorTool: fallbackStr(in.GetCoordinatorTool(), "claude"),
-		IsGitRepo: isGit,
+		Branch: fallbackStr(branch, "main"), CoordinatorTool: coordTool,
+		IsGitRepo: isGit, MainSessionId: mainSess.GetId(),
 	}
 	g.stateMu.Lock()
 	g.projectsMeta[id] = pbProj
+	g.sessionsMeta[mainSess.GetId()] = mainSess
 	g.stateMu.Unlock()
 	g.grantProjectDirPaths(id, dirs)
 	g.savePersistedState()
+	g.publishSync(clefpb.SyncTopic_SYNC_TOPIC_SESSIONS, clefpb.SyncDeltaOp_SYNC_DELTA_OP_SESSION_UPDATED, mainSess.GetId(), mainSess)
 	g.publishSync(clefpb.SyncTopic_SYNC_TOPIC_WORKSPACE, clefpb.SyncDeltaOp_SYNC_DELTA_OP_PROJECT_UPDATED, "", pbProj)
 	return pbProj, nil
 }
@@ -126,21 +140,40 @@ func (g *Gateway) grantProjectDirPaths(projectID string, dirs []string) {
 	}
 }
 
-func (g *Gateway) opProjectDelete(_ context.Context, _ *peerConn, req *clefpb.RpcRequest) (proto.Message, error) {
+func (g *Gateway) opProjectDelete(ctx context.Context, _ *peerConn, req *clefpb.RpcRequest) (proto.Message, error) {
 	var in clefpb.DeleteProjectRequest
 	if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
 		return nil, err
 	}
+	pid := strings.TrimSpace(in.GetProjectId())
+	repoDir := g.ProjectDir(pid)
+	var removedSessions []*clefpb.Session
 	g.stateMu.Lock()
-	delete(g.projectsMeta, in.GetProjectId())
+	delete(g.projectsMeta, pid)
+	for sid, sess := range g.sessionsMeta {
+		if sess.GetProjectId() == pid {
+			removedSessions = append(removedSessions, sess)
+			delete(g.sessionsMeta, sid)
+		}
+	}
 	g.stateMu.Unlock()
+	for _, sess := range removedSessions {
+		g.cleanupDeletedProjectSession(ctx, sess, repoDir)
+	}
 	if g.cfg.Projects != nil {
-		if closeErr := g.cfg.Projects.CloseProject(in.GetProjectId()); closeErr != nil {
-			slog.Debug("close deleted project skipped", "projectId", in.GetProjectId(), "err", closeErr)
+		if closeErr := g.cfg.Projects.CloseProject(pid); closeErr != nil {
+			slog.Debug("close deleted project skipped", "projectId", pid, "err", closeErr)
 		}
 	}
 	g.savePersistedState()
-	return &clefpb.Project{Id: in.GetProjectId(), Archived: true}, nil
+	return &clefpb.Project{Id: pid, Archived: true}, nil
+}
+
+func (g *Gateway) cleanupDeletedProjectSession(ctx context.Context, sess *clefpb.Session, repoDir string) {
+	if g.cfg.Loop != nil {
+		g.cfg.Loop.StopSession(sess.GetId())
+	}
+	g.cleanupSessionWorktree(ctx, sess, repoDir)
 }
 
 func (g *Gateway) opProjectSetArchived(_ context.Context, _ *peerConn, req *clefpb.RpcRequest) (proto.Message, error) {
@@ -153,9 +186,12 @@ func (g *Gateway) opProjectSetArchived(_ context.Context, _ *peerConn, req *clef
 		return nil, fmt.Errorf("project_id is required")
 	}
 	g.stateMu.Lock()
-	proj, ok := g.projectsMeta[pid]
+	orig, ok := g.projectsMeta[pid]
+	var proj *clefpb.Project
 	if ok {
+		proj = proto.Clone(orig).(*clefpb.Project)
 		proj.Archived = in.GetArchived()
+		g.projectsMeta[pid] = proj
 	}
 	g.stateMu.Unlock()
 	if !ok {
@@ -166,33 +202,102 @@ func (g *Gateway) opProjectSetArchived(_ context.Context, _ *peerConn, req *clef
 	return proj, nil
 }
 
-func (g *Gateway) opProjectListThreads(_ context.Context, _ *peerConn, req *clefpb.RpcRequest) (proto.Message, error) {
+func (g *Gateway) opProjectListThreads(ctx context.Context, _ *peerConn, req *clefpb.RpcRequest) (proto.Message, error) {
 	var in clefpb.ListThreadsRequest
 	if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
 		return nil, err
 	}
 	pid := strings.TrimSpace(in.GetProjectId())
-	if g.cfg.Projects == nil || pid == "" {
+	if pid == "" {
 		return &clefpb.ListThreadsResponse{ProjectId: pid}, nil
 	}
-	st := g.cfg.Projects.State(pid)
-	threads := make([]*clefpb.SessionThread, 0, len(st.Threads))
-	for _, th := range st.Threads {
-		var added, deleted int
-		for _, f := range th.DiffFiles {
-			added += f.Added
-			deleted += f.Deleted
+	threads := g.collectSessionThreads(ctx, pid)
+	seen := make(map[string]struct{}, len(threads))
+	for _, th := range threads {
+		seen[th.GetId()] = struct{}{}
+	}
+	if g.cfg.Projects != nil {
+		threads = appendLegacyProjectThreads(threads, seen, g.cfg.Projects.State(pid).Threads, g.scrubber)
+	}
+	return &clefpb.ListThreadsResponse{ProjectId: pid, Threads: threads}, nil
+}
+
+func (g *Gateway) collectSessionThreads(ctx context.Context, projectID string) []*clefpb.SessionThread {
+	g.stateMu.RLock()
+	var candidates []*clefpb.Session
+	for _, s := range g.sessionsMeta {
+		if s.GetProjectId() != projectID || s.GetArchived() {
+			continue
 		}
+		if s.GetParentSessionId() != "" || s.GetWorktreeMode() == "worktree" {
+			candidates = append(candidates, s)
+		}
+	}
+	g.stateMu.RUnlock()
+
+	threads := make([]*clefpb.SessionThread, 0, len(candidates))
+	for _, s := range candidates {
+		threads = append(threads, g.buildSessionThreadSummary(ctx, s))
+	}
+	return threads
+}
+
+func (g *Gateway) buildSessionThreadSummary(ctx context.Context, s *clefpb.Session) *clefpb.SessionThread {
+	var diffSummary string
+	var diffFiles []projects.DiffFile
+	if wt := strings.TrimSpace(s.GetWorktreePath()); wt != "" {
+		diffSummary, diffFiles = projects.CollectWorktreeDiff(ctx, wt, s.GetBaseCommit())
+	}
+	added, deleted := sumDiffCounts(diffFiles)
+	mode := s.GetWorktreeMode()
+	if mode == "" {
+		mode = "direct"
+	}
+	return &clefpb.SessionThread{
+		Id:            s.GetId(),
+		Title:         s.GetTitle(),
+		Cli:           s.GetToolId(),
+		WorktreePath:  s.GetWorktreePath(),
+		WorktreeMode:  mode,
+		Branch:        s.GetBranch(),
+		Status:        g.sessionStatus(s.GetId()),
+		DiffSummary:   diffSummary,
+		DiffFileCount: clampInt32(len(diffFiles)),
+		Added:         clampInt32(added),
+		Deleted:       clampInt32(deleted),
+		UpdatedAt:     s.GetUpdatedAt(),
+	}
+}
+
+func sumDiffCounts(files []projects.DiffFile) (added, deleted int) {
+	for _, f := range files {
+		added += f.Added
+		deleted += f.Deleted
+	}
+	return added, deleted
+}
+
+func appendLegacyProjectThreads(
+	threads []*clefpb.SessionThread,
+	seen map[string]struct{},
+	legacy []projects.ExecThread,
+	scrubber *SecretScrubber,
+) []*clefpb.SessionThread {
+	for _, th := range legacy {
+		if _, dup := seen[th.ID]; dup {
+			continue
+		}
+		added, deleted := sumDiffCounts(th.DiffFiles)
 		threads = append(threads, &clefpb.SessionThread{
 			Id: th.ID, Title: th.Title, Cli: th.CLI, EmployeeName: th.EmployeeName,
 			WorktreePath: th.WorktreePath, WorktreeMode: th.WorktreeMode, Branch: th.Branch,
 			Status: th.Status, ReviewState: th.ReviewState, DiffSummary: th.DiffSummary,
 			DiffFileCount: clampInt32(len(th.DiffFiles)), Added: clampInt32(added), Deleted: clampInt32(deleted),
-			Prompt: th.Prompt, Output: g.scrubber.ScrubString(th.Output), Error: th.Error,
+			Prompt: th.Prompt, Output: scrubber.ScrubString(th.Output), Error: th.Error,
 			ExitCode: clampInt32(th.ExitCode), UpdatedAt: th.UpdatedAt.UTC().Format(time.RFC3339),
 		})
 	}
-	return &clefpb.ListThreadsResponse{ProjectId: pid, Threads: threads}, nil
+	return threads
 }
 
 func (g *Gateway) opProjectDiff(ctx context.Context, _ *peerConn, req *clefpb.RpcRequest) (proto.Message, error) {
@@ -200,20 +305,28 @@ func (g *Gateway) opProjectDiff(ctx context.Context, _ *peerConn, req *clefpb.Rp
 	if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
 		return nil, err
 	}
-	if g.cfg.Projects == nil {
-		return &clefpb.ProjectDiffResponse{ProjectId: in.GetProjectId()}, nil
+	pid := strings.TrimSpace(in.GetProjectId())
+	targetDir, baseCommit := g.resolveDiffTarget(pid, strings.TrimSpace(in.GetSessionId()))
+	if targetDir == "" {
+		return &clefpb.ProjectDiffResponse{ProjectId: pid}, nil
 	}
-	diff, err := g.cfg.Projects.ProjectDiff(ctx, in.GetProjectId(), in.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	files := make([]*clefpb.DiffFile, 0, len(diff.Files))
-	for _, f := range diff.Files {
+	_, rawFiles := projects.CollectWorktreeDiff(ctx, targetDir, baseCommit)
+	files := make([]*clefpb.DiffFile, 0, len(rawFiles))
+	for _, f := range rawFiles {
 		files = append(files, &clefpb.DiffFile{
 			Path: f.Path, Added: clampInt32(f.Added), Deleted: clampInt32(f.Deleted), Patch: g.scrubber.ScrubString(f.Patch),
 		})
 	}
-	return &clefpb.ProjectDiffResponse{ProjectId: in.GetProjectId(), Files: files}, nil
+	return &clefpb.ProjectDiffResponse{ProjectId: pid, Files: files}, nil
+}
+
+func (g *Gateway) resolveDiffTarget(projectID, sessionID string) (dir, baseCommit string) {
+	if sessionID != "" {
+		if sess := g.sessionSnapshot(sessionID); sess != nil && strings.TrimSpace(sess.GetWorktreePath()) != "" {
+			return sess.GetWorktreePath(), sess.GetBaseCommit()
+		}
+	}
+	return g.ProjectDir(projectID), ""
 }
 
 func clampInt32(v int) int32 {

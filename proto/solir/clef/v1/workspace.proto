@@ -18,6 +18,7 @@ message Project {
   bool is_git_repo = 6;
   bool archived = 7;
   repeated string dirs = 8;
+  string main_session_id = 9;
 }
 
 message CreateProjectRequest {
@@ -90,6 +91,8 @@ message CliRuntimeInfo {
   bool enabled = 17;
   string ping = 18;
   bool found = 19;
+  int64 default_context_window = 20;
+  map<string, int64> model_context_windows = 21;
 }
 
 message SkillInfo {

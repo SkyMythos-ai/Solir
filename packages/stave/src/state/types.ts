@@ -9,6 +9,7 @@ import type {
   P2PStatus,
   PermissionModeName,
   SandboxState,
+  SessionContextUsage,
   SessionSummary,
   SessionThreadSummary,
   SkillInfo,
@@ -64,6 +65,7 @@ export interface StaveState {
   readonly activeApprovalModalId: string | null;
   readonly toastMessage: string | null;
   readonly isStreaming: boolean;
+  readonly streamingBySession: Readonly<Record<string, boolean>>;
   readonly permissionMode: PermissionModeName;
   readonly sandbox: SandboxState | null;
   readonly computerUseHost: ComputerUseHostStatus | null;
@@ -92,6 +94,7 @@ export interface StaveState {
   readonly processedIdempotencyKeys: Readonly<Record<string, true>>;
   readonly cliLockedBySession: Readonly<Record<string, true>>;
   readonly approvalsById: Readonly<Record<string, AuthoritativeApprovalRecord>>;
+  readonly usageBySession: Readonly<Record<string, SessionContextUsage>>;
   readonly threadsBySession: Readonly<Record<string, readonly SessionThreadSummary[]>>;
   readonly sideChatBlocks: readonly StreamBlock[];
 }

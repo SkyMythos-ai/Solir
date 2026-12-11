@@ -134,6 +134,27 @@ func TestNetworkProxyAllowlistAndJustInTimeElevation(t *testing.T) {
 	}
 }
 
+func TestDefaultAllowedDomainsIncludesAntigravityHosts(t *testing.T) {
+	store, err := OpenPolicyStore(t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatalf("OpenPolicyStore: %v", err)
+	}
+	for _, host := range []string{
+		"oauth2.googleapis.com",
+		"accounts.google.com",
+		"aicode.googleapis.com",
+		"cloudcode-pa.googleapis.com",
+		"daily-cloudcode-pa.googleapis.com",
+	} {
+		if !store.IsDomainAllowed(host, "") {
+			t.Fatalf("expected %q to be in DefaultAllowedDomains", host)
+		}
+	}
+	if store.IsDomainAllowed("evil.example.test", "") {
+		t.Fatalf("expected unknown host evil.example.test to be denied by default")
+	}
+}
+
 func TestImportHostAuthCopiesWithoutMutatingHost(t *testing.T) {
 	root := t.TempDir()
 	userHome := t.TempDir()

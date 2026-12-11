@@ -83,7 +83,7 @@ struct SolirAnimatedEffortSlider: View {
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(activePalette.accent)
                     .symbolEffect(.bounce, value: activeIndex)
-                    .frame(width: 24, height: 24, alignment: .leading)
+                    .frame(width: 24, height: 24)
 
                 Spacer(minLength: 4)
 
@@ -117,10 +117,11 @@ struct SolirAnimatedEffortSlider: View {
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(activeIndex == 0 ? Color.secondary.opacity(0.45) : Color.secondary)
                         .rotationEffect(.degrees(resetRotation))
-                        .frame(width: 24, height: 24, alignment: .trailing)
-                        .contentShape(Rectangle())
+                        .frame(width: 24, height: 24)
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .focusEffectDisabled()
                 .help(isZh ? "重置为默认思考深度" : "Reset to Default effort")
             }
 

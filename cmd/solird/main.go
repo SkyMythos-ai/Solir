@@ -20,6 +20,7 @@ import (
 	"github.com/SkyMythos-ai/skybot/internal/clef"
 	"github.com/SkyMythos-ai/skybot/internal/computeruse"
 	"github.com/SkyMythos-ai/skybot/internal/daemon"
+	"github.com/SkyMythos-ai/skybot/internal/projects"
 	"github.com/SkyMythos-ai/skybot/internal/store"
 	"github.com/SkyMythos-ai/skybot/internal/supervisor"
 )
@@ -57,6 +58,14 @@ type readyBanner struct {
 
 // solird is the single zero-TCP-port local Clef control-plane daemon for Solir (INV-03).
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "coordinator-mcp" {
+		if err := runCoordinatorMCP(os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "solird coordinator-mcp: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	socketPath := flag.String("socket", "", "Unix domain socket path (0600, defaults to <SOLIR_HOME>/run/solird.sock)")
 	handshakeStdin := flag.Bool("handshake-stdin", false, "Read bootstrap secret on stdin and exit when parent closes stdin")
 	showVersion := flag.Bool("version", false, "Show solird version")
@@ -278,4 +287,25 @@ func awaitShutdown(ctx context.Context, cancel context.CancelFunc, errCh <-chan 
 	case <-ctx.Done():
 		return nil
 	}
+}
+
+func runCoordinatorMCP(args []string, stdin io.Reader, stdout io.Writer) error {
+	fs := flag.NewFlagSet("coordinator-mcp", flag.ContinueOnError)
+	socketPath := fs.String("socket", "", "Unix domain socket path for coordinator bridge")
+	projectID := fs.String("project-id", "", "Solir project ID")
+	sessionID := fs.String("session-id", "", "Parent main session ID")
+	bridgeToken := fs.String("bridge-token", "", "Bearer token (defaults to SOLIR_COORDINATOR_TOKEN env)")
+	bridgeURL := fs.String("bridge-url", "", "Optional fallback HTTP bridge URL")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	return projects.RunCoordinatorMCPServerWithConfig(ctx, projects.CoordinatorMCPConfig{
+		SocketPath: *socketPath,
+		BridgeURL:  *bridgeURL,
+		Token:      *bridgeToken,
+		ProjectID:  *projectID,
+		SessionID:  *sessionID,
+	}, stdin, stdout)
 }

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 type darwinSeatbeltDriver struct{}
@@ -29,6 +30,7 @@ func (d *darwinSeatbeltDriver) Prepare(ctx context.Context, spec ExecSpec) (*Pre
 	if err := os.MkdirAll(profileHome, 0o700); err != nil {
 		return nil, err
 	}
+	ensureIsolatedKeychain(ctx, profileHome)
 	cfgDir, tmpDir, _, err := spec.Layout.EnsureSessionDirs(spec.SessionID)
 	if err != nil {
 		return nil, err
@@ -65,10 +67,12 @@ func renderSeatbeltProfile(spec ExecSpec, profileHome, tmpDir string) string {
 	b.WriteString("(deny network*)\n")
 	b.WriteString("(allow process* signal sysctl-read mach-lookup file-read-metadata)\n")
 	b.WriteString("(allow file-read* file-map-executable (subpath \"/System\") (subpath \"/usr\") (subpath \"/bin\") (subpath \"/sbin\") (subpath \"/Library/Frameworks\") (subpath \"/opt/homebrew\") (subpath \"/private/var/db\"))\n")
+	b.WriteString("(allow file-read* (literal \"/private/etc/hosts\") (literal \"/etc/hosts\") (literal \"/private/etc/resolv.conf\") (literal \"/etc/resolv.conf\") (subpath \"/private/etc/ssl\") (subpath \"/Library/Keychains\"))\n")
 	b.WriteString("(allow file-write* (literal \"/dev/null\") (literal \"/dev/tty\"))\n")
 	if spec.UserHome != "" {
 		writeDenySubpathRule(&b, spec.UserHome)
 	}
+	writeBinaryReadRule(&b, spec.Binary, spec.UserHome)
 
 	writeSubpathRule(&b, "file-read* file-write*", spec.Layout.Root)
 	writeSubpathRule(&b, "file-read* file-write*", profileHome)
@@ -102,9 +106,73 @@ func renderSeatbeltProfile(spec ExecSpec, profileHome, tmpDir string) string {
 		b.WriteString("(allow network*)\n")
 	} else {
 		b.WriteString("(allow network* (local ip \"localhost:*\") (remote ip \"localhost:*\"))\n")
+		b.WriteString("(allow network-outbound (literal \"/private/var/run/mDNSResponder\"))\n")
 	}
 	writeComputerUseSeatbeltRules(&b, spec)
+	writeCoordinatorSeatbeltRules(&b, spec)
 	return b.String()
+}
+
+func ensureIsolatedKeychain(ctx context.Context, profileHome string) {
+	kcPath := filepath.Join(profileHome, "Library", "Keychains", "login.keychain-db")
+	if _, err := os.Stat(kcPath); err == nil {
+		return
+	}
+	if _, err := os.Stat("/usr/bin/security"); err != nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(kcPath), 0o700); err != nil {
+		fmt.Fprintf(os.Stderr, "sandbox create keychain dir %s: %v\n", filepath.Dir(kcPath), err)
+		return
+	}
+	kcCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	env := withReplacedEnv(os.Environ(), "HOME", profileHome)
+	commands := [][]string{
+		{"create-keychain", "-p", "solir-sandbox", kcPath},
+		{"set-keychain-settings", kcPath},
+		{"list-keychains", "-d", "user", "-s", kcPath},
+		{"default-keychain", "-d", "user", "-s", kcPath},
+	}
+	for _, args := range commands {
+		cmd := exec.CommandContext(kcCtx, "/usr/bin/security", args...)
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			fmt.Fprintf(os.Stderr, "sandbox security %s: %v (%s)\n", args[0], err, strings.TrimSpace(string(out)))
+			return
+		}
+	}
+}
+
+func withReplacedEnv(base []string, key, val string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(base)+1)
+	for _, entry := range base {
+		if strings.HasPrefix(entry, prefix) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return append(out, prefix+val)
+}
+
+func writeBinaryReadRule(b *strings.Builder, binaryPath, userHome string) {
+	if binaryPath == "" || userHome == "" {
+		return
+	}
+	cleanBin := filepath.Clean(binaryPath)
+	resolvedBin := resolveWithExistingAncestor(cleanBin)
+	cleanHome := filepath.Clean(userHome)
+	resolvedHome := resolveWithExistingAncestor(cleanHome)
+	insideHome := strings.HasPrefix(cleanBin, cleanHome+string(filepath.Separator)) ||
+		strings.HasPrefix(resolvedBin, resolvedHome+string(filepath.Separator))
+	if !insideHome {
+		return
+	}
+	if ValidateGrantPath(cleanBin, userHome) != nil {
+		return
+	}
+	writeLiteralRule(b, "file-read* file-map-executable", cleanBin)
 }
 
 func writeSubpathRule(b *strings.Builder, ops, rawPath string) {
@@ -134,12 +202,20 @@ func writeDenySubpathRule(b *strings.Builder, rawPath string) {
 }
 
 func writeComputerUseSeatbeltRules(b *strings.Builder, spec ExecSpec) {
-	if spec.ComputerUseSocket == "" || spec.ComputerUseBinary == "" {
+	writeHostSocketBridgeRules(b, spec.ComputerUseSocket, spec.ComputerUseBinary)
+}
+
+func writeCoordinatorSeatbeltRules(b *strings.Builder, spec ExecSpec) {
+	writeHostSocketBridgeRules(b, spec.CoordinatorSocket, spec.CoordinatorBinary)
+}
+
+func writeHostSocketBridgeRules(b *strings.Builder, sockPath, binPath string) {
+	if sockPath == "" || binPath == "" {
 		return
 	}
-	writeLiteralRule(b, "file-read* file-map-executable", spec.ComputerUseBinary)
-	writeLiteralRule(b, "file-read* file-write*", spec.ComputerUseSocket)
-	writeUnixSocketOutboundRule(b, spec.ComputerUseSocket)
+	writeLiteralRule(b, "file-read* file-map-executable", binPath)
+	writeLiteralRule(b, "file-read* file-write*", sockPath)
+	writeUnixSocketOutboundRule(b, sockPath)
 }
 
 func writeLiteralRule(b *strings.Builder, ops, rawPath string) {

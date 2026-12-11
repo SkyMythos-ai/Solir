@@ -4,6 +4,8 @@ import {
   GrantPathRequestSchema,
   ImportAuthRequestSchema,
   ImportAuthResponseSchema,
+  ListToolsRequestSchema,
+  ListToolsResponseSchema,
   MoveSandboxRequestSchema,
   PathAccessMode as PbPathAccessMode,
   RemoveDomainRequestSchema,
@@ -14,8 +16,9 @@ import {
   type GrantScopeName,
   type PathAccessName,
 } from "@solir/protocol";
-import { mapSandboxSettings, toPbGrantScope } from "../clef/mappers";
+import { mapSandboxSettings, mapToolEntry, toPbGrantScope } from "../clef/mappers";
 import type { ParsedIntentRegistry } from "../intents";
+import { syncClisFromTools } from "./toolsSync";
 import { runWithErrorToast, type ControllerContext } from "./types";
 
 type SandboxHandlers = Pick<
@@ -179,7 +182,19 @@ export function createSandboxHandlers(ctx: ControllerContext): SandboxHandlers {
           reqInit: { allowPathScan: intent.allowPathScan, allowAuthCheck: intent.allowAuthCheck },
           resSchema: SandboxSettingsSchema,
         });
-        ctx.store.setState({ sandbox: mapSandboxSettings(res) });
+        const toolsRes = await ctx.clef.call({
+          op: ClefOp.TOOLS_LIST,
+          reqSchema: ListToolsRequestSchema,
+          reqInit: {},
+          resSchema: ListToolsResponseSchema,
+        });
+        const tools = toolsRes.tools.map(mapToolEntry);
+        ctx.store.setState((s) => ({
+          sandbox: mapSandboxSettings(res),
+          tools,
+          miseDetected: toolsRes.miseDetected,
+          clis: syncClisFromTools(s.clis, tools),
+        }));
       }),
     "sandbox.allowDomain": (intent) =>
       runWithErrorToast(ctx, "Failed to allow sandbox domain", async () => {
@@ -207,17 +222,31 @@ export function createSandboxHandlers(ctx: ControllerContext): SandboxHandlers {
       }),
     "sandbox.importAuth": (intent) =>
       runWithErrorToast(ctx, "Failed to import tool auth", async () => {
+        const profileId =
+          intent.profileId || ctx.store.getState().sandbox?.activeProfileId || "default";
         const res = await ctx.clef.call({
           op: ClefOp.SANDBOX_IMPORT_AUTH,
           reqSchema: ImportAuthRequestSchema,
-          reqInit: { profileId: intent.profileId, toolId: intent.toolId },
+          reqInit: { profileId, toolId: intent.toolId },
           resSchema: ImportAuthResponseSchema,
         });
-        if (res.imported) {
-          ctx.showToast(`Imported ${intent.toolId} auth into sandbox`);
+        if (!res.imported) {
+          ctx.showToast(`No local auth found for ${intent.toolId}`);
           return;
         }
-        ctx.showToast("No auth files found");
+        const toolsRes = await ctx.clef.call({
+          op: ClefOp.TOOLS_LIST,
+          reqSchema: ListToolsRequestSchema,
+          reqInit: {},
+          resSchema: ListToolsResponseSchema,
+        });
+        const tools = toolsRes.tools.map(mapToolEntry);
+        ctx.store.setState((s) => ({
+          tools,
+          miseDetected: toolsRes.miseDetected,
+          clis: syncClisFromTools(s.clis, tools),
+        }));
+        ctx.showToast(`Imported ${intent.toolId} auth into sandbox`);
       }),
   };
 }

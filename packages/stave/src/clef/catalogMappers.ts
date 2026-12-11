@@ -35,6 +35,10 @@ export function mapCliRuntime(pb: PbCliRuntimeInfo): CLIRuntimeInfo {
   for (const [k, v] of Object.entries(pb.modelEffortLevels)) {
     modelEffortLevels[k] = [...v.levels];
   }
+  const modelContextWindows: Record<string, number> = {};
+  for (const [k, v] of Object.entries(pb.modelContextWindows)) {
+    modelContextWindows[k] = Number(v);
+  }
   return {
     id: pb.id,
     name: pb.name,
@@ -48,6 +52,8 @@ export function mapCliRuntime(pb: PbCliRuntimeInfo): CLIRuntimeInfo {
     defaultEffort: pb.defaultEffort,
     effortLevels: [...pb.effortLevels],
     modelEffortLevels,
+    defaultContextWindow: Number(pb.defaultContextWindow) || undefined,
+    modelContextWindows,
     mode: pb.mode || "native",
     providerId: pb.providerId || undefined,
     providerName: pb.providerName || undefined,

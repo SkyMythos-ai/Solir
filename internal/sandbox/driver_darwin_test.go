@@ -21,16 +21,19 @@ func TestDarwinSeatbeltEnforcesDualBoundaryIsolation(t *testing.T) {
 	roRef := filepath.Join(t.TempDir(), "readonly-ref")
 	sshDir := filepath.Join(userHome, ".ssh")
 	hostClaudeDir := filepath.Join(userHome, ".claude")
+	hostKeychainDir := filepath.Join(userHome, "Library", "Keychains")
 
-	for _, d := range []string{workspace, roRef, sshDir, hostClaudeDir} {
+	for _, d := range []string{workspace, roRef, sshDir, hostClaudeDir, hostKeychainDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	roFile := filepath.Join(roRef, "spec.txt")
 	sshKey := filepath.Join(sshDir, "id_ed25519")
+	hostKeychainFile := filepath.Join(hostKeychainDir, "login.keychain-db")
 	_ = os.WriteFile(roFile, []byte("reference-ok"), 0o600)
 	_ = os.WriteFile(sshKey, []byte("TOP-SECRET-KEY"), 0o600)
+	_ = os.WriteFile(hostKeychainFile, []byte("HOST-KEYCHAIN"), 0o600)
 
 	layout, err := NewLayout(root)
 	if err != nil {
@@ -125,6 +128,71 @@ func TestDarwinSeatbeltEnforcesDualBoundaryIsolation(t *testing.T) {
 	if out5, err := p5.Cmd.CombinedOutput(); err == nil {
 		t.Fatalf("expected symlink escape to ~/.ssh to be denied by Seatbelt, got out=%q", string(out5))
 	}
+
+	// 6. Reading host ~/Library/Keychains must fail with kernel EPERM even though system /Library/Keychains is readable
+	spec6 := baseSpec
+	spec6.Binary = "/bin/sh"
+	spec6.Args = []string{"-c", `cat "$1"`, "--", hostKeychainFile}
+	p6, err := drv.Prepare(context.Background(), spec6)
+	if err != nil {
+		t.Fatalf("Prepare 6: %v", err)
+	}
+	defer p6.Cleanup()
+	if out6, err := p6.Cmd.CombinedOutput(); err == nil {
+		t.Fatalf("expected host ~/Library/Keychains read to be denied by Seatbelt, got out=%q", string(out6))
+	}
+}
+
+func TestDarwinSeatbeltAllowsLocalhostLookupAndHostsRead(t *testing.T) {
+	if _, err := os.Stat("/usr/bin/sandbox-exec"); err != nil {
+		t.Skip("sandbox-exec unavailable")
+	}
+
+	root := filepath.Join(t.TempDir(), "sandbox-root")
+	layout, err := NewLayout(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpDir := t.TempDir()
+	profileHome := layout.ProfileHome("default")
+	profile := renderSeatbeltProfile(ExecSpec{
+		SessionID: "sess-dns-1",
+		ProfileID: "default",
+		Layout:    layout,
+	}, profileHome, tmpDir)
+	for _, want := range []string{
+		`/private/etc/hosts`,
+		`/private/var/run/mDNSResponder`,
+		`/private/etc/ssl`,
+		`/Library/Keychains`,
+	} {
+		if !strings.Contains(profile, want) {
+			t.Fatalf("expected Seatbelt profile to contain %q, got:\n%s", want, profile)
+		}
+	}
+
+	drv := NewDefaultDriver()
+	workspace := filepath.Join(t.TempDir(), "workspace")
+	if err := os.MkdirAll(workspace, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p, err := drv.Prepare(context.Background(), ExecSpec{
+		SessionID: "sess-dns-1",
+		ProfileID: "default",
+		WorkDir:   workspace,
+		Binary:    "/bin/sh",
+		Args:      []string{"-c", `cat /etc/hosts >/dev/null && /usr/bin/dscacheutil -q host -a name localhost`},
+		Layout:    layout,
+		UserHome:  t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	defer p.Cleanup()
+	out, err := p.Cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "127.0.0.1") {
+		t.Fatalf("expected localhost lookup inside Seatbelt to succeed with 127.0.0.1, err=%v out=%q", err, string(out))
+	}
 }
 
 func TestDarwinSeatbeltComputerUseSocketRules(t *testing.T) {
@@ -159,6 +227,35 @@ func TestDarwinSeatbeltComputerUseSocketRules(t *testing.T) {
 	}
 	if !strings.Contains(enabledProfile, `(allow file-read* file-map-executable (literal "`+binPath+`"))`) {
 		t.Fatalf("expected explicit literal cua-driver binary rule, got:\n%s", enabledProfile)
+	}
+}
+
+func TestDarwinSeatbeltCoordinatorSocketRules(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "sandbox-root")
+	layout, err := NewLayout(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpDir := t.TempDir()
+	profileHome := layout.ProfileHome("default")
+
+	sockPath := filepath.Join(tmpDir, "coordinator.sock")
+	binPath := filepath.Join(tmpDir, "solird")
+	profile := renderSeatbeltProfile(ExecSpec{
+		SessionID:         "sess-coord-on",
+		ProfileID:         "default",
+		Layout:            layout,
+		CoordinatorSocket: sockPath,
+		CoordinatorBinary: binPath,
+	}, profileHome, tmpDir)
+	if !strings.Contains(profile, `(allow file-read* file-map-executable (literal "`+binPath+`"))`) {
+		t.Fatalf("expected coordinator binary rule, got:\n%s", profile)
+	}
+	if !strings.Contains(profile, `(allow file-read* file-write* (literal "`+sockPath+`"))`) {
+		t.Fatalf("expected coordinator socket read/write rule, got:\n%s", profile)
+	}
+	if !strings.Contains(profile, `(allow network-outbound (local unix-socket (literal "`+sockPath+`")))`) {
+		t.Fatalf("expected coordinator unix-socket outbound rule, got:\n%s", profile)
 	}
 }
 

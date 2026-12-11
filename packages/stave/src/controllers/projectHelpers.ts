@@ -1,14 +1,20 @@
 import {
   ClefOp,
+  CreateProjectRequestSchema,
   ListFilesRequestSchema,
   ListFilesResponseSchema,
   ListThreadsRequestSchema,
   ListThreadsResponseSchema,
   ProjectDiffRequestSchema,
   ProjectDiffResponseSchema,
+  ProjectSchema,
+  type SessionSummary,
+  type WorkspaceProject,
 } from "@solir/protocol";
 import { mapSessionThread } from "../clef/catalogMappers";
+import { mapProject } from "../clef/mappers";
 import type { ParsedIntentByKind } from "../intents";
+import type { StaveState } from "../state/store";
 import { resolveCliSelection } from "./cliSelection";
 import { runWithErrorToast, type ControllerContext } from "./types";
 
@@ -65,21 +71,27 @@ function mapFileKind(isDir: boolean): "directory" | "file" {
   return "file";
 }
 
-export async function selectProject(
-  ctx: ControllerContext,
-  intent: ParsedIntentByKind<"project.select">
-): Promise<void> {
-  const prev = ctx.store.getState();
-  const targetProject = prev.projects.find((p) => p.id === intent.projectId);
-  const cliPatch = resolveCliSelection(prev.clis, targetProject?.coordinatorCli);
-  ctx.store.setState({
-    activeProjectId: intent.projectId,
-    ...cliPatch,
-  });
-  if (!intent.projectId) return;
-  const projectId = intent.projectId;
-  const sessionId = prev.activeSessionId;
+export function findProjectMainSessionId(
+  projects: readonly WorkspaceProject[],
+  sessions: readonly SessionSummary[],
+  projectId: string
+): string {
+  const activeSessions = sessions.filter((s) => !s.archived && s.projectId === projectId);
+  const project = projects.find((p) => p.id === projectId);
+  if (project?.mainSessionId && activeSessions.some((s) => s.id === project.mainSessionId)) {
+    return project.mainSessionId;
+  }
+  const root = activeSessions.find((s) => !s.parentSessionId);
+  if (root) return root.id;
+  return activeSessions[0]?.id ?? "";
+}
 
+export async function refreshProjectWorkspace(
+  ctx: ControllerContext,
+  projectId: string,
+  sessionId: string
+): Promise<void> {
+  if (!projectId) return;
   await runWithErrorToast(ctx, "Failed to load project workspace", async () => {
     const [diffRes, filesRes, threadsRes] = await Promise.all([
       ctx.clef.call({
@@ -102,24 +114,141 @@ export async function selectProject(
       }),
     ]);
 
-    ctx.store.setState((s) => ({
-      diffs: diffRes.files.map((f) => ({
-        path: f.path,
-        added: f.added,
-        deleted: f.deleted,
-        patch: f.patch,
-      })),
-      files: filesRes.files.map((f) => ({
-        path: f.path,
-        name: f.name,
-        kind: mapFileKind(f.isDir),
-        size: Number(f.size),
-        language: f.language || undefined,
-      })),
-      threadsBySession: {
-        ...s.threadsBySession,
-        [sessionId]: threadsRes.threads.map(mapSessionThread),
-      },
-    }));
+    const mappedThreads = threadsRes.threads.map(mapSessionThread);
+    ctx.store.setState((s) => {
+      const mainId = findProjectMainSessionId(s.projects, s.sessions, projectId);
+      const nextThreads = { ...s.threadsBySession };
+      if (sessionId) nextThreads[sessionId] = mappedThreads;
+      if (mainId) nextThreads[mainId] = mappedThreads;
+      return {
+        diffs: diffRes.files.map((f) => ({
+          path: f.path,
+          added: f.added,
+          deleted: f.deleted,
+          patch: f.patch,
+        })),
+        files: filesRes.files.map((f) => ({
+          path: f.path,
+          name: f.name,
+          kind: mapFileKind(f.isDir),
+          size: Number(f.size),
+          language: f.language || undefined,
+        })),
+        threadsBySession: nextThreads,
+      };
+    });
+  });
+}
+
+export async function selectProject(
+  ctx: ControllerContext,
+  intent: ParsedIntentByKind<"project.select">
+): Promise<void> {
+  const prev = ctx.store.getState();
+  if (!intent.projectId) {
+    const currentSess = prev.sessions.find((s) => s.id === prev.activeSessionId);
+    let nextSessionId = prev.activeSessionId;
+    if (currentSess?.projectId) {
+      nextSessionId = prev.sessions.find((s) => !s.archived && !s.projectId)?.id ?? "";
+    }
+    ctx.store.setState({
+      activeProjectId: null,
+      activeSessionId: nextSessionId,
+      isStreaming: Boolean(prev.streamingBySession[nextSessionId]),
+      diffs: [],
+      files: [],
+    });
+    return;
+  }
+
+  const projectId = intent.projectId;
+  const targetProject = prev.projects.find((p) => p.id === projectId);
+  const cliPatch = resolveCliSelection(prev.clis, targetProject?.coordinatorCli);
+  const mainSessionId = findProjectMainSessionId(prev.projects, prev.sessions, projectId);
+  const nextSessionId = mainSessionId || prev.activeSessionId;
+  ctx.store.setState({
+    activeProjectId: projectId,
+    activeSessionId: nextSessionId,
+    isStreaming: Boolean(prev.streamingBySession[nextSessionId]),
+    activeTab: "chat",
+    mobileDrawerOpen: false,
+    ...cliPatch,
+  });
+
+  await refreshProjectWorkspace(ctx, projectId, nextSessionId);
+}
+
+function resolveCreateProjectDirs(
+  fallbackDir: string,
+  extraDirs: readonly string[] | undefined
+): string[] {
+  if (extraDirs && extraDirs.length > 0) return [...extraDirs];
+  return [fallbackDir];
+}
+
+function ensureMainSessionInList(
+  sessions: readonly SessionSummary[],
+  created: WorkspaceProject,
+  permissionMode: StaveState["permissionMode"]
+): readonly SessionSummary[] {
+  const mainId = created.mainSessionId;
+  if (!mainId || sessions.some((s) => s.id === mainId)) {
+    return sessions;
+  }
+  const placeholder: SessionSummary = {
+    id: mainId,
+    title: created.name,
+    projectId: created.id,
+    worktreeMode: "direct",
+    cli: created.coordinatorCli,
+    permissionMode,
+    epoch: 0,
+    lastSeq: 0,
+    eventCount: 0,
+    pendingApproval: false,
+    updatedAt: new Date().toISOString(),
+  };
+  return [placeholder, ...sessions];
+}
+
+export async function createProject(
+  ctx: ControllerContext,
+  intent: ParsedIntentByKind<"project.create">
+): Promise<void> {
+  await runWithErrorToast(ctx, "Failed to create workspace", async () => {
+    const dirs = resolveCreateProjectDirs(intent.dir, intent.dirs);
+    const created = mapProject(
+      await ctx.clef.call({
+        op: ClefOp.PROJECT_CREATE,
+        reqSchema: CreateProjectRequestSchema,
+        reqInit: {
+          name: intent.name,
+          dir: dirs[0] ?? intent.dir,
+          dirs,
+          coordinatorTool: intent.coordinatorCli,
+        },
+        resSchema: ProjectSchema,
+      })
+    );
+    const prev = ctx.store.getState();
+    const cliPatch = resolveCliSelection(prev.clis, created.coordinatorCli);
+    const nextSessions = ensureMainSessionInList(prev.sessions, created, prev.permissionMode);
+    const nextActiveSessionId = created.mainSessionId ?? prev.activeSessionId;
+    ctx.store.setState({
+      projects: [created, ...prev.projects.filter((p) => p.id !== created.id)],
+      sessions: nextSessions,
+      activeProjectId: created.id,
+      activeSessionId: nextActiveSessionId,
+      activeTab: "chat",
+      ...cliPatch,
+      newProjectDialogOpen: false,
+      newProjectName: "",
+      newProjectDir: "",
+      newProjectDirs: [],
+    });
+    ctx.showToast(`Added workspace "${created.name}"`);
+    if (created.mainSessionId) {
+      await refreshProjectWorkspace(ctx, created.id, created.mainSessionId);
+    }
   });
 }

@@ -1,6 +1,7 @@
 import type {
   MCPServerInfo,
   SessionMcpUsage,
+  SessionSummary,
   SessionThreadSummary,
   StreamBlock,
 } from "@solir/protocol";
@@ -85,6 +86,63 @@ function recordToolCallBlock(
   if (blk.streaming) bucket.active = true;
 }
 
+function resolveThreadStatus(
+  running: boolean,
+  fallback: SessionThreadSummary["status"]
+): SessionThreadSummary["status"] {
+  if (running) return "running";
+  return fallback;
+}
+
+function toThreadSummaryFromSession(
+  s: SessionSummary,
+  projectId: string,
+  running: boolean
+): SessionThreadSummary | null {
+  if (s.archived || s.projectId !== projectId) return null;
+  if (!s.parentSessionId && s.worktreeMode !== "worktree") return null;
+  return {
+    id: s.id,
+    title: s.title,
+    cli: s.cli,
+    worktreePath: s.worktreePath ?? "",
+    worktreeMode: s.worktreeMode ?? "direct",
+    branch: s.branch ?? "",
+    status: resolveThreadStatus(running, "done"),
+    diffFileCount: 0,
+    added: 0,
+    deleted: 0,
+    exitCode: 0,
+    updatedAt: s.updatedAt,
+  };
+}
+
+function resolveOverviewThreads(state: StaveState): readonly SessionThreadSummary[] {
+  const sessionId = state.activeSessionId;
+  let cached: readonly SessionThreadSummary[] = [];
+  if (sessionId) {
+    cached = state.threadsBySession[sessionId] ?? [];
+  }
+  const projectId = state.activeProjectId;
+  if (!projectId) return cached;
+
+  const byId = new Map<string, SessionThreadSummary>();
+  for (const th of cached) {
+    const running = Boolean(state.streamingBySession[th.id]);
+    byId.set(th.id, { ...th, status: resolveThreadStatus(running, th.status) });
+  }
+  for (const s of state.sessions) {
+    if (byId.has(s.id)) continue;
+    const mapped = toThreadSummaryFromSession(
+      s,
+      projectId,
+      Boolean(state.streamingBySession[s.id])
+    );
+    if (mapped) byId.set(mapped.id, mapped);
+  }
+  return Array.from(byId.values());
+}
+
 export function deriveSessionOverview(state: StaveState): DerivedSessionOverview {
   const sessionId = state.activeSessionId;
   let blockIds: readonly string[] = [];
@@ -114,9 +172,6 @@ export function deriveSessionOverview(state: StaveState): DerivedSessionOverview
     mounted: acc.mounted,
   }));
 
-  let threads: readonly SessionThreadSummary[] = [];
-  if (sessionId) {
-    threads = state.threadsBySession[sessionId] ?? [];
-  }
+  const threads = resolveOverviewThreads(state);
   return { threads, mcpUsage, toolCallCount };
 }

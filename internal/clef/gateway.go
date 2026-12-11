@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -93,6 +95,27 @@ type Gateway struct {
 	peersMu        sync.RWMutex
 	peers          map[*peerConn]struct{}
 	reqSeq         atomic.Int64
+
+	baseCtx    context.Context
+	baseCancel context.CancelFunc
+
+	coordMu             sync.Mutex
+	coordLn             net.Listener
+	coordSrv            *http.Server
+	coordSocketPath     string
+	coordToken          string
+	coordBinaryOverride string
+
+	runStateMu        sync.RWMutex
+	sessionRunStatus  map[string]string
+	sessionLastOutput map[string]string
+
+	asyncMu              sync.Mutex
+	pendingAsyncByParent map[string]int
+	completedAsyncBuf    map[string][]threadCompletionSummary
+	asyncWG              sync.WaitGroup
+
+	toolExecHook func(ctx context.Context, sessionID, runID, toolID, prompt string, sendReq *clefpb.SendPromptRequest) (parsedCLIOutput, error)
 }
 
 // NewGateway constructs a ClefGateway with embedded NetworkProxy and all domain handlers.
@@ -103,23 +126,30 @@ func NewGateway(cfg GatewayConfig) (*Gateway, error) {
 	if cfg.Loop == nil {
 		cfg.Loop = supervisor.NewSessionLoop()
 	}
+	baseCtx, baseCancel := context.WithCancel(context.Background())
 	g := &Gateway{
-		cfg:            cfg,
-		scrubber:       NewSecretScrubber(),
-		secrets:        NewRuntimeSecretStore(),
-		idem:           NewIdempotencyStore(512),
-		handlers:       make(map[clefpb.ClefOp]opHandler),
-		permissionMode: clefpb.PermissionMode_PERMISSION_MODE_STANDARD,
-		locale:         "en-US",
-		projectsMeta:   make(map[string]*clefpb.Project),
-		sessionsMeta:   make(map[string]*clefpb.Session),
-		profiles:       defaultAgentProfiles(),
-		automations:    make(map[string]*clefpb.Automation),
-		approvals:      make(map[string]*clefpb.ApprovalRecord),
-		maasProviders:  make(map[string]*maas.MaasProvider),
-		maasAPIKeys:    make(map[string]string),
-		maasRouting:    defaultMaasRouting(),
-		peers:          make(map[*peerConn]struct{}),
+		cfg:                  cfg,
+		scrubber:             NewSecretScrubber(),
+		secrets:              NewRuntimeSecretStore(),
+		idem:                 NewIdempotencyStore(512),
+		handlers:             make(map[clefpb.ClefOp]opHandler),
+		permissionMode:       clefpb.PermissionMode_PERMISSION_MODE_STANDARD,
+		locale:               "en-US",
+		projectsMeta:         make(map[string]*clefpb.Project),
+		sessionsMeta:         make(map[string]*clefpb.Session),
+		profiles:             defaultAgentProfiles(),
+		automations:          make(map[string]*clefpb.Automation),
+		approvals:            make(map[string]*clefpb.ApprovalRecord),
+		maasProviders:        make(map[string]*maas.MaasProvider),
+		maasAPIKeys:          make(map[string]string),
+		maasRouting:          defaultMaasRouting(),
+		peers:                make(map[*peerConn]struct{}),
+		baseCtx:              baseCtx,
+		baseCancel:           baseCancel,
+		sessionRunStatus:     make(map[string]string),
+		sessionLastOutput:    make(map[string]string),
+		pendingAsyncByParent: make(map[string]int),
+		completedAsyncBuf:    make(map[string][]threadCompletionSummary),
 	}
 	g.loadPersistedState()
 	proxy, err := sandbox.StartNetworkProxy(cfg.Policy, g.handleDomainElevation)
@@ -131,8 +161,12 @@ func NewGateway(cfg GatewayConfig) (*Gateway, error) {
 	return g, nil
 }
 
-// Close shuts down the embedded NetworkProxy, ComputerUse proxy, and SessionLoop cleanly.
+// Close shuts down the coordinator bridge, ComputerUse proxy, SessionLoop, async waiters, and NetworkProxy cleanly.
 func (g *Gateway) Close() error {
+	if g.baseCancel != nil {
+		g.baseCancel()
+	}
+	g.closeCoordinatorBridge()
 	if g.cfg.ComputerUse != nil {
 		if err := g.cfg.ComputerUse.Close(); err != nil {
 			slog.Debug("computeruse close error", "err", err)
@@ -141,6 +175,7 @@ func (g *Gateway) Close() error {
 	if g.cfg.Loop != nil {
 		g.cfg.Loop.Close()
 	}
+	g.asyncWG.Wait()
 	if g.proxy != nil {
 		return g.proxy.Close()
 	}

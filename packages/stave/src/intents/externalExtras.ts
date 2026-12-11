@@ -55,6 +55,9 @@ function optStrRecord(
 }
 
 export type ExtraIntentKind =
+  | "session.create"
+  | "session.merge"
+  | "workspace.refreshDiff"
   | "chat.stop"
   | "nav.setSettingsSection"
   | "nav.setModel"
@@ -72,6 +75,21 @@ export type ExtraIntentKind =
   | MaasAppIntent["kind"];
 
 export const EXTERNAL_EXTRA_PARSERS: Readonly<Record<ExtraIntentKind, (o: Obj) => AppIntent>> = {
+  "session.create": (o) => ({
+    kind: "session.create",
+    title: optStr(o, "title", "session.create"),
+    cli: optStr(o, "cli", "session.create"),
+    projectId: optStr(o, "projectId", "session.create"),
+    parentSessionId: optStr(o, "parentSessionId", "session.create"),
+    useWorktree: optBool(o, "useWorktree", "session.create"),
+  }),
+  "session.merge": (o) => ({
+    kind: "session.merge",
+    sessionId: reqStr(o, "sessionId", "session.merge"),
+    commitMessage: optStr(o, "commitMessage", "session.merge"),
+    cleanupWorktree: optBool(o, "cleanupWorktree", "session.merge"),
+  }),
+  "workspace.refreshDiff": () => ({ kind: "workspace.refreshDiff" }),
   "chat.stop": () => ({ kind: "chat.stop" }),
   "nav.setSettingsSection": (o) => {
     const section = parseSettingsSection(o.section);

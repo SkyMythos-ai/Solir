@@ -22,6 +22,7 @@ import {
   type StaveStoreApi,
 } from "../state/store";
 import { parseBootstrapState, resolveActiveSessionId } from "../clef/bootstrapMapper";
+import { syncClisFromTools } from "./toolsSync";
 import {
   mapApprovalRecord,
   mapProject,
@@ -38,13 +39,44 @@ function appendUniqueBlockId(ids: readonly string[], id: string): readonly strin
   return [...ids, id];
 }
 
+export function updateSessionStreaming(
+  state: Pick<StaveState, "streamingBySession" | "activeSessionId">,
+  sessionId: string,
+  running: boolean
+): Pick<StaveState, "streamingBySession" | "isStreaming"> {
+  const nextStreaming = { ...state.streamingBySession };
+  if (sessionId) {
+    if (running) {
+      nextStreaming[sessionId] = true;
+    } else {
+      delete nextStreaming[sessionId];
+    }
+  }
+  return {
+    streamingBySession: nextStreaming,
+    isStreaming: Boolean(nextStreaming[state.activeSessionId]),
+  };
+}
+
+function resolveTurnSessionId(state: StaveState, delta: SyncDelta, eventSessionId: string): string {
+  if (eventSessionId) return eventSessionId;
+  if (delta.sessionId) return delta.sessionId;
+  return state.activeSessionId;
+}
+
+function applyTurnStarted(state: StaveState, delta: SyncDelta): Partial<StaveState> {
+  const ev = fromBinary(TurnEventSchema, delta.payload);
+  const sid = resolveTurnSessionId(state, delta, ev.sessionId);
+  return updateSessionStreaming(state, sid, true);
+}
+
 function applyItemStarted(state: StaveState, delta: SyncDelta): Partial<StaveState> {
   const block = mapStreamBlock(fromBinary(StreamBlockSchema, delta.payload));
   assertInv08StateSafety(block);
   const existing = state.blockIdsBySession[block.sessionId] ?? [];
   const nextIds = appendUniqueBlockId(existing, block.id);
   return {
-    isStreaming: true,
+    ...updateSessionStreaming(state, block.sessionId, true),
     blocksById: { ...state.blocksById, [block.id]: block },
     blockIdsBySession: { ...state.blockIdsBySession, [block.sessionId]: nextIds },
   };
@@ -62,8 +94,11 @@ function applyItemDelta(state: StaveState, delta: SyncDelta): Partial<StaveState
 function applyItemCompleted(state: StaveState, delta: SyncDelta): Partial<StaveState> {
   const block = mapStreamBlock(fromBinary(StreamBlockSchema, delta.payload));
   assertInv08StateSafety(block);
+  const existing = state.blockIdsBySession[block.sessionId] ?? [];
+  const nextIds = appendUniqueBlockId(existing, block.id);
   return {
     blocksById: { ...state.blocksById, [block.id]: { ...block, streaming: false } },
+    blockIdsBySession: { ...state.blockIdsBySession, [block.sessionId]: nextIds },
   };
 }
 
@@ -93,24 +128,64 @@ function applyToolLog(state: StaveState, delta: SyncDelta): Partial<StaveState> 
   return { toolInstallLogs: { ...state.toolInstallLogs, [log.toolId]: next } };
 }
 
+function resolveTurnToast(state: StaveState, sid: string, errMsg: string): string | null {
+  if (errMsg) return errMsg;
+  if (sid === state.activeSessionId) return null;
+  return state.toastMessage;
+}
+
+function applyTurnCompleted(state: StaveState, delta: SyncDelta): Partial<StaveState> {
+  const ev = fromBinary(TurnEventSchema, delta.payload);
+  const sid = resolveTurnSessionId(state, delta, ev.sessionId);
+  const streamingPatch = updateSessionStreaming(state, sid, false);
+  const toastMessage = resolveTurnToast(state, sid, ev.error);
+  if (!ev.usage || Number(ev.usage.totalTokens) <= 0) {
+    return { ...streamingPatch, toastMessage };
+  }
+  const inputTokens = Number(ev.usage.inputTokens);
+  const cachedTokens = Number(ev.usage.cachedTokens);
+  const outputTokens = Number(ev.usage.outputTokens);
+  const usedTokens = Number(ev.usage.totalTokens);
+  const contextWindow = Number(ev.usage.contextWindow);
+  return {
+    ...streamingPatch,
+    toastMessage,
+    usageBySession: {
+      ...state.usageBySession,
+      [sid]: {
+        cli: ev.usage.cli || state.selectedCli,
+        model: ev.usage.model || state.selectedModel,
+        inputTokens,
+        cachedTokens,
+        outputTokens,
+        usedTokens,
+        contextWindow,
+        source: "reported",
+      },
+    },
+  };
+}
+
 const DELTA_REDUCERS: Readonly<Record<number, DeltaReducer>> = {
-  [SyncDeltaOp.TURN_STARTED]: () => ({ isStreaming: true }),
+  [SyncDeltaOp.TURN_STARTED]: applyTurnStarted,
   [SyncDeltaOp.ITEM_STARTED]: applyItemStarted,
   [SyncDeltaOp.ITEM_DELTA]: applyItemDelta,
   [SyncDeltaOp.ITEM_COMPLETED]: applyItemCompleted,
-  [SyncDeltaOp.TURN_COMPLETED]: (_s, d) => {
-    const ev = fromBinary(TurnEventSchema, d.payload);
-    return { isStreaming: false, toastMessage: ev.error || null };
-  },
+  [SyncDeltaOp.TURN_COMPLETED]: applyTurnCompleted,
   [SyncDeltaOp.APPROVAL_UPDATED]: applyApprovalUpdated,
   [SyncDeltaOp.SESSION_UPDATED]: applySessionUpdated,
   [SyncDeltaOp.PROJECT_UPDATED]: applyProjectUpdated,
   [SyncDeltaOp.SANDBOX_UPDATED]: (_s, d) => ({
     sandbox: mapSandboxSettings(fromBinary(SandboxSettingsSchema, d.payload)),
   }),
-  [SyncDeltaOp.TOOL_UPDATED]: (_s, d) => {
+  [SyncDeltaOp.TOOL_UPDATED]: (s, d) => {
     const res = fromBinary(ListToolsResponseSchema, d.payload);
-    return { tools: res.tools.map(mapToolEntry), miseDetected: res.miseDetected };
+    const tools = res.tools.map(mapToolEntry);
+    return {
+      tools,
+      miseDetected: res.miseDetected,
+      clis: syncClisFromTools(s.clis, tools),
+    };
   },
   [SyncDeltaOp.TOOL_LOG]: applyToolLog,
   [SyncDeltaOp.LOCALE_UPDATED]: (s, d) => {

@@ -95,9 +95,10 @@ struct SolirMacOSShellView: View {
     }
 
     private var filteredSessions: [SolirSessionProjection] {
+        let quickChats = registry.projection.sessions.filter { ($0.projectId ?? "").isEmpty }
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return registry.projection.sessions }
-        return registry.projection.sessions.filter {
+        guard !q.isEmpty else { return quickChats }
+        return quickChats.filter {
             $0.title.lowercased().contains(q) || $0.cli.lowercased().contains(q)
         }
     }
@@ -272,6 +273,7 @@ struct SolirMacOSShellView: View {
                     SolirFloatingSidebarPane(
                         registry: registry,
                         sessions: filteredSessions,
+                        allSessions: registry.projection.sessions,
                         projects: filteredProjects,
                         searchText: $searchText,
                         pendingCount: pendingApprovals.count,
@@ -604,6 +606,7 @@ struct SolirHeaderPillButton: View {
 struct SolirFloatingSidebarPane: View {
     let registry: SolirNativeComponentRegistry
     let sessions: [SolirSessionProjection]
+    let allSessions: [SolirSessionProjection]
     let projects: [SolirProjectProjection]
     @Binding var searchText: String
     let pendingCount: Int
@@ -776,6 +779,7 @@ struct SolirFloatingSidebarPane: View {
                                 SolirSidebarProjectRow(
                                     registry: registry,
                                     proj: proj,
+                                    allSessions: allSessions,
                                     isActive: proj.id == registry.projection.activeProjectId,
                                     activeRowBg: activeRowBg,
                                     brandAccent: brandAccent
@@ -929,10 +933,43 @@ private struct SolirSidebarSessionRow: View {
 private struct SolirSidebarProjectRow: View {
     let registry: SolirNativeComponentRegistry
     let proj: SolirProjectProjection
+    let allSessions: [SolirSessionProjection]
     let isActive: Bool
     let activeRowBg: Color
     let brandAccent: Color
     @State private var isHovered = false
+    @State private var isExpanded = true
+
+    private var projectSessions: [SolirSessionProjection] {
+        allSessions.filter { $0.projectId == proj.id }
+    }
+
+    private var mainSession: SolirSessionProjection? {
+        if let mainId = proj.mainSessionId,
+           let match = projectSessions.first(where: { $0.id == mainId }) {
+            return match
+        }
+        return projectSessions.first(where: { ($0.parentSessionId ?? "").isEmpty && $0.worktreeMode != "worktree" })
+    }
+
+    private var childThreads: [SolirSessionProjection] {
+        let mainId = mainSession?.id
+        return projectSessions.filter { $0.id != mainId }
+    }
+
+    private func createThread() {
+        isExpanded = true
+        var payload: [String: Any] = [
+            "kind": "session.create",
+            "projectId": proj.id,
+            "useWorktree": proj.isGitRepo ?? true,
+            "title": "Thread #\(childThreads.count + 1)",
+        ]
+        if let mainId = mainSession?.id {
+            payload["parentSessionId"] = mainId
+        }
+        registry.dispatchIntent(payload)
+    }
 
     var body: some View {
         let rowBg = isActive ? activeRowBg : (isHovered ? Color.primary.opacity(0.05) : Color.clear)
@@ -940,81 +977,294 @@ private struct SolirSidebarProjectRow: View {
         let resolvedDirs = (proj.dirs?.isEmpty == false) ? (proj.dirs ?? [proj.dir]) : [proj.dir]
         let dirTooltip = resolvedDirs.joined(separator: "\n")
 
-        Button {
-            registry.dispatchIntent(["kind": "project.select", "projectId": proj.id])
-        } label: {
-            HStack(spacing: 7) {
-                Image(systemName: "folder")
-                    .font(.system(size: 12))
-                    .foregroundStyle(isActive ? brandAccent : .secondary)
-                Text(proj.name)
-                    .lineLimit(1)
-                    .font(.system(size: 12.5, weight: isActive ? .semibold : .regular))
-                    .foregroundStyle(isActive ? .primary : .secondary)
-                Spacer(minLength: 4)
-                HStack(spacing: 5) {
-                    if dirCount > 1 {
-                        Text("\(dirCount) \(registry.i18n.t(.sidebarDirsUnit))")
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 2) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.14)) {
+                        isExpanded.toggle()
                     }
-                    Text(proj.branch)
-                        .font(.system(size: 10, design: .monospaced))
+                } label: {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(.tertiary)
+                        .frame(width: 16, height: 24)
+                        .contentShape(Rectangle())
                 }
-                .opacity(isHovered ? 0 : 1)
+                .buttonStyle(.plain)
+
+                Button {
+                    registry.dispatchIntent(["kind": "project.select", "projectId": proj.id])
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "folder")
+                            .font(.system(size: 12))
+                            .foregroundStyle(isActive ? brandAccent : .secondary)
+                        Text(proj.name)
+                            .lineLimit(1)
+                            .font(.system(size: 12.5, weight: isActive ? .semibold : .regular))
+                            .foregroundStyle(isActive ? .primary : .secondary)
+                        Spacer(minLength: 4)
+                        HStack(spacing: 5) {
+                            if dirCount > 1 {
+                                Text("\(dirCount) \(registry.i18n.t(.sidebarDirsUnit))")
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(proj.branch)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .opacity(isHovered ? 0 : 1)
+                    }
+                    .padding(.trailing, 9)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 30)
+                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 9)
-            .frame(maxWidth: .infinity)
-            .frame(height: 30)
+            .padding(.leading, 4)
             .background(rowBg, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(alignment: .trailing) {
+                HStack(spacing: 2) {
+                    Button(action: createThread) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(registry.t("New Thread", "新建线程"))
+
+                    Button {
+                        registry.dispatchIntent([
+                            "kind": "project.setArchived",
+                            "projectId": proj.id,
+                            "archived": true,
+                        ])
+                    } label: {
+                        Image(systemName: "archivebox")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(registry.i18n.t(.sidebarArchiveProject))
+                }
+                .padding(.trailing, 5)
+                .opacity(isHovered ? 1 : 0)
+                .allowsHitTesting(isHovered)
+            }
+            .help(dirTooltip)
+            .onHover { hovering in
+                withAnimation(.easeInOut(duration: 0.12)) {
+                    isHovered = hovering
+                }
+            }
+            .contextMenu {
+                Button(registry.i18n.t(.sidebarOpenProject)) {
+                    registry.dispatchIntent(["kind": "project.select", "projectId": proj.id])
+                }
+                Button {
+                    createThread()
+                } label: {
+                    Label(registry.t("New Thread", "新建线程"), systemImage: "plus")
+                }
+                Button {
+                    registry.dispatchIntent([
+                        "kind": "project.setArchived",
+                        "projectId": proj.id,
+                        "archived": true,
+                    ])
+                } label: {
+                    Label(registry.i18n.t(.sidebarArchiveProject), systemImage: "archivebox")
+                }
+                Divider()
+                Button(role: .destructive) {
+                    registry.dispatchIntent(["kind": "project.delete", "projectId": proj.id])
+                } label: {
+                    Label(registry.i18n.t(.sidebarDeleteProject), systemImage: "trash")
+                }
+            }
+
+            if isExpanded && (mainSession != nil || !childThreads.isEmpty) {
+                VStack(alignment: .leading, spacing: 2) {
+                    if let main = mainSession {
+                        SolirSidebarProjectMainChatRow(
+                            registry: registry,
+                            sess: main,
+                            isActive: main.id == registry.projection.activeSessionId,
+                            activeRowBg: activeRowBg
+                        )
+                    }
+                    ForEach(childThreads) { th in
+                        SolirSidebarProjectThreadRow(
+                            registry: registry,
+                            sess: th,
+                            isActive: th.id == registry.projection.activeSessionId,
+                            activeRowBg: activeRowBg
+                        )
+                    }
+                }
+                .padding(.leading, 14)
+                .overlay(alignment: .leading) {
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.09))
+                        .frame(width: 1)
+                        .padding(.leading, 10)
+                        .padding(.vertical, 2)
+                }
+            }
+        }
+        .onChange(of: isActive) { _, active in
+            if active { isExpanded = true }
+        }
+    }
+}
+
+private struct SolirSidebarProjectMainChatRow: View {
+    let registry: SolirNativeComponentRegistry
+    let sess: SolirSessionProjection
+    let isActive: Bool
+    let activeRowBg: Color
+    @State private var isHovered = false
+
+    var body: some View {
+        let rowBg = isActive ? activeRowBg : (isHovered ? Color.primary.opacity(0.05) : Color.clear)
+        Button {
+            registry.dispatchIntent(["kind": "session.select", "sessionId": sess.id])
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "bubble.left.and.bubble.right")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(isActive ? .primary : .secondary)
+                Text(registry.t("Main Chat", "主对话"))
+                    .lineLimit(1)
+                    .font(.system(size: 12, weight: isActive ? .semibold : .regular))
+                    .foregroundStyle(isActive ? .primary : .secondary)
+                if sess.running == true {
+                    Circle()
+                        .fill(Color.green)
+                        .frame(width: 6, height: 6)
+                }
+                Spacer(minLength: 4)
+                Text(sess.cli)
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity)
+            .frame(height: 26)
+            .background(rowBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct SolirSidebarProjectThreadRow: View {
+    let registry: SolirNativeComponentRegistry
+    let sess: SolirSessionProjection
+    let isActive: Bool
+    let activeRowBg: Color
+    @State private var isHovered = false
+
+    private var isWorktree: Bool {
+        sess.worktreeMode == "worktree"
+    }
+
+    private var caption: String {
+        if let branch = sess.branch, !branch.isEmpty {
+            return branch.replacingOccurrences(of: "solir/", with: "")
+        }
+        return sess.cli
+    }
+
+    var body: some View {
+        let rowBg = isActive ? activeRowBg : (isHovered ? Color.primary.opacity(0.05) : Color.clear)
+        Button {
+            registry.dispatchIntent(["kind": "session.select", "sessionId": sess.id])
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: isWorktree ? "arrow.triangle.branch" : "bubble.left")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(isActive ? .primary : .secondary)
+                Text(sess.title)
+                    .lineLimit(1)
+                    .font(.system(size: 12, weight: isActive ? .semibold : .regular))
+                    .foregroundStyle(isActive ? .primary : .secondary)
+                if sess.running == true {
+                    Circle()
+                        .fill(Color.green)
+                        .frame(width: 6, height: 6)
+                }
+                Spacer(minLength: 4)
+                Text(caption)
+                    .lineLimit(1)
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                    .opacity(isHovered ? 0 : 1)
+            }
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity)
+            .frame(height: 26)
+            .background(rowBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
         .buttonStyle(.plain)
         .overlay(alignment: .trailing) {
             Button {
                 registry.dispatchIntent([
-                    "kind": "project.setArchived",
-                    "projectId": proj.id,
+                    "kind": "session.setArchived",
+                    "sessionId": sess.id,
                     "archived": true,
                 ])
             } label: {
                 Image(systemName: "archivebox")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
+                    .frame(width: 20, height: 20)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(registry.i18n.t(.sidebarArchiveProject))
-            .padding(.trailing, 5)
+            .help(registry.i18n.t(.sidebarArchiveChat))
+            .padding(.trailing, 4)
             .opacity(isHovered ? 1 : 0)
             .allowsHitTesting(isHovered)
         }
-        .help(dirTooltip)
-        .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.12)) {
-                isHovered = hovering
-            }
-        }
+        .onHover { isHovered = $0 }
         .contextMenu {
-            Button(registry.i18n.t(.sidebarOpenProject)) {
-                registry.dispatchIntent(["kind": "project.select", "projectId": proj.id])
+            Button(registry.i18n.t(.sidebarOpenChat)) {
+                registry.dispatchIntent(["kind": "session.select", "sessionId": sess.id])
+            }
+            if isWorktree {
+                Button {
+                    registry.dispatchIntent([
+                        "kind": "session.merge",
+                        "sessionId": sess.id,
+                        "cleanupWorktree": false,
+                    ])
+                } label: {
+                    Label(registry.t("Merge to Main", "合并到主分支"), systemImage: "arrow.triangle.merge")
+                }
             }
             Button {
                 registry.dispatchIntent([
-                    "kind": "project.setArchived",
-                    "projectId": proj.id,
+                    "kind": "session.setArchived",
+                    "sessionId": sess.id,
                     "archived": true,
                 ])
             } label: {
-                Label(registry.i18n.t(.sidebarArchiveProject), systemImage: "archivebox")
+                Label(registry.i18n.t(.sidebarArchiveChat), systemImage: "archivebox")
             }
             Divider()
             Button(role: .destructive) {
-                registry.dispatchIntent(["kind": "project.delete", "projectId": proj.id])
+                registry.dispatchIntent(["kind": "session.delete", "sessionId": sess.id])
             } label: {
-                Label(registry.i18n.t(.sidebarDeleteProject), systemImage: "trash")
+                Label(registry.i18n.t(.sidebarDeleteChat), systemImage: "trash")
             }
         }
     }

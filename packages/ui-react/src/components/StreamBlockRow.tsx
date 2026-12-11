@@ -1,7 +1,16 @@
 // INV-07 Atomic Block Subscriber + INV-06 Exhaustive Record<StreamBlockKind, Renderer>
 import type { ReactNode } from "react";
 import type { StreamBlock, StreamBlockKind } from "@solir/protocol";
-import { Brain, ChevronDown, ChevronRight, FileDiff, Info, PackageCheck } from "lucide-react";
+import {
+  Brain,
+  ChevronDown,
+  ChevronRight,
+  FileDiff,
+  Image,
+  Info,
+  PackageCheck,
+  Paperclip,
+} from "lucide-react";
 import { useI18n } from "../i18n";
 import { useBlock, useDispatch } from "../primitives/StaveContext";
 import {
@@ -10,6 +19,54 @@ import {
   ToolCallStepBlock,
   type TranslateFn,
 } from "./StreamBlockCards";
+
+const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "heic"]);
+
+function extractAttachmentName(path: string): string {
+  const parts = path.split(/[/\\]/);
+  return parts[parts.length - 1] ?? path;
+}
+
+function isImageAttachment(name: string): boolean {
+  const dot = name.lastIndexOf(".");
+  if (dot < 0) return false;
+  return IMAGE_EXTS.has(name.slice(dot + 1).toLowerCase());
+}
+
+function AttachmentBadgeIcon({ name }: { readonly name: string }) {
+  if (isImageAttachment(name)) {
+    return <Image className="size-3 shrink-0 text-primary" aria-hidden="true" />;
+  }
+  return <Paperclip className="size-3 shrink-0 text-primary" aria-hidden="true" />;
+}
+
+function UserMessageBubble({ block }: { readonly block: StreamBlock }) {
+  const attachments = block.meta?.attachments ?? [];
+  return (
+    <div className="flex justify-end">
+      <div className="max-w-[85%] space-y-1.5 rounded-2xl border border-border bg-secondary px-4 py-2.5 text-[14px] leading-relaxed text-foreground sm:max-w-[74%]">
+        {attachments.length > 0 ? (
+          <div className="flex flex-wrap gap-1.5">
+            {attachments.map((item) => {
+              const name = extractAttachmentName(item);
+              return (
+                <span
+                  key={item}
+                  title={item}
+                  className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-card/75 px-2 py-0.5 font-mono text-[11px] text-foreground"
+                >
+                  <AttachmentBadgeIcon name={name} />
+                  <span className="max-w-[180px] truncate">{name}</span>
+                </span>
+              );
+            })}
+          </div>
+        ) : null}
+        <p className="m-0 whitespace-pre-wrap">{block.content}</p>
+      </div>
+    </div>
+  );
+}
 
 type BlockRenderArgs = {
   block: StreamBlock;
@@ -22,13 +79,7 @@ type BlockRenderArgs = {
 const BLOCK_RENDERERS: Record<StreamBlockKind, (args: BlockRenderArgs) => ReactNode> = {
   text: ({ block, t, onOpenSideChat }) => {
     if (block.role === "user") {
-      return (
-        <div className="flex justify-end">
-          <div className="max-w-[85%] rounded-2xl border border-border bg-secondary px-4 py-2.5 text-[14px] leading-relaxed text-foreground sm:max-w-[74%]">
-            <p className="m-0 whitespace-pre-wrap">{block.content}</p>
-          </div>
-        </div>
-      );
+      return <UserMessageBubble block={block} />;
     }
     return <AssistantMessageBlock block={block} t={t} onOpenSideChat={onOpenSideChat} />;
   },

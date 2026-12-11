@@ -90,7 +90,7 @@ func DefaultRegistrySpecs() []ToolSpec {
 		},
 		{
 			ID: "agy", Name: "Antigravity CLI", BinName: "agy",
-			VersionArgs: []string{"--version"}, LoginHint: "agy auth login",
+			VersionArgs: []string{"--version"}, LoginHint: "agy login",
 			AuthFiles: []string{".gemini/antigravity"},
 			Methods: []InstallMethod{
 				{Kind: MethodOfficialBinary, Label: "Official Antigravity CLI", Command: "agy --version"},
